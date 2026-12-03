@@ -11,12 +11,54 @@ export const GOOGLE_LINK_SCOPES = [
   'https://www.googleapis.com/auth/userinfo.profile',
 ]
 
+export type GoogleLoginInfo = {
+  isLoggedInWithGoogle: boolean
+  primaryEmail: string | null
+  emails: string[]
+}
+
+/**
+ * Detects whether the user has signed in with or linked a Google account, and returns
+ * their verified Google email(s) ordered by most recent login.
+ */
+export async function getUserGoogleLoginInfo(userId: string): Promise<GoogleLoginInfo> {
+  const [identities, loginAccounts] = await Promise.all([
+    prisma.userIdentity.findMany({
+      where: { userId, provider: 'google' },
+      orderBy: [{ lastLoginAt: 'desc' }, { createdAt: 'desc' }],
+      select: { email: true },
+    }),
+    prisma.connectedAccount.findMany({
+      where: { userId, provider: 'google_drive', connectedVia: 'login', status: 'connected' },
+      orderBy: { updatedAt: 'desc' },
+      select: { email: true },
+    }),
+  ])
+
+  const seen = new Set<string>()
+  const emails: string[] = []
+  for (const row of [...identities, ...loginAccounts]) {
+    const email = row.email?.trim().toLowerCase()
+    if (email && !seen.has(email)) {
+      seen.add(email)
+      emails.push(email)
+    }
+  }
+
+  return {
+    isLoggedInWithGoogle: emails.length > 0,
+    primaryEmail: emails[0] ?? null,
+    emails,
+  }
+}
+
 /**
  * The HCDrive user a Google sign-in belongs to. A Google account linked in Settings wins; otherwise
  * the user whose email is the Gmail address (created on first sign-in when registration is open),
  * and that Google account is recorded as linked to it. Returns null when sign-in is not allowed.
  */
 export async function resolveGoogleLoginUser(profile: GoogleProfile) {
+  const normalizedEmail = profile.email.trim().toLowerCase()
   const identity = await prisma.userIdentity.findUnique({
     where: { provider_providerSubject: { provider: 'google', providerSubject: profile.id } },
     include: { user: true },
@@ -25,16 +67,16 @@ export async function resolveGoogleLoginUser(profile: GoogleProfile) {
     if (identity.user.status !== 'active') return null
     await prisma.userIdentity.update({
       where: { id: identity.id },
-      data: { email: profile.email, displayName: profile.name, avatarUrl: profile.picture, lastLoginAt: new Date() },
+      data: { email: normalizedEmail, displayName: profile.name, avatarUrl: profile.picture, lastLoginAt: new Date() },
     })
     return identity.user
   }
 
-  const name = profile.name || profile.email.split('@')[0] || 'Google User'
-  const user = await findOrCreateGoogleLoginUser(profile.email, name)
+  const name = profile.name || normalizedEmail.split('@')[0] || 'Google User'
+  const user = await findOrCreateGoogleLoginUser(normalizedEmail, name)
   if (!user) return null
   await prisma.userIdentity.create({
-    data: { userId: user.id, provider: 'google', providerSubject: profile.id, email: profile.email, displayName: profile.name, avatarUrl: profile.picture, lastLoginAt: new Date() },
+    data: { userId: user.id, provider: 'google', providerSubject: profile.id, email: normalizedEmail, displayName: profile.name, avatarUrl: profile.picture, lastLoginAt: new Date() },
   })
   return user
 }
@@ -43,15 +85,16 @@ export type GoogleLinkResult = 'success' | 'linked_other' | 'email_taken'
 
 /** Lets this Google account sign in to `userId`. */
 export async function linkGoogleIdentity(userId: string, profile: GoogleProfile): Promise<GoogleLinkResult> {
+  const normalizedEmail = profile.email.trim().toLowerCase()
   const identity = await prisma.userIdentity.findUnique({
     where: { provider_providerSubject: { provider: 'google', providerSubject: profile.id } },
   })
   if (identity && identity.userId !== userId) return 'linked_other'
   // A Gmail address that is another user's HCDrive email would sign in here instead of there.
-  const emailOwner = await prisma.user.findUnique({ where: { email: profile.email }, select: { id: true } })
+  const emailOwner = await prisma.user.findUnique({ where: { email: normalizedEmail }, select: { id: true } })
   if (emailOwner && emailOwner.id !== userId) return 'email_taken'
 
-  const data = { email: profile.email, displayName: profile.name, avatarUrl: profile.picture }
+  const data = { email: normalizedEmail, displayName: profile.name, avatarUrl: profile.picture, lastLoginAt: new Date() }
   if (identity) await prisma.userIdentity.update({ where: { id: identity.id }, data })
   else await prisma.userIdentity.create({ data: { ...data, userId, provider: 'google', providerSubject: profile.id } })
   return 'success'

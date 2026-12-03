@@ -6,12 +6,9 @@ import type { FileItem } from '@/data/drive-data'
 // DriveFeatureHost (mounted once in App.tsx) opens the dialog and does the work, so pages do not
 // each need their own copy of every dialog.
 
-export type DriveAction = 'copy' | 'export' | 'shortcut' | 'versions' | 'comments' | 'lock' | 'temporary_edit' | 'text_edit'
-export type GoogleDocKind = 'document' | 'spreadsheet' | 'presentation' | 'form'
+export type DriveAction = 'copy' | 'export' | 'shortcut' | 'versions' | 'comments' | 'lock' | 'auto_edit' | 'temporary_edit' | 'text_edit'
 
-export type DriveActionEvent =
-  | { action: DriveAction; file: FileItem }
-  | { action: 'new-google-doc'; kind: GoogleDocKind }
+export type DriveActionEvent = { action: DriveAction; file: FileItem }
 
 const EVENT = 'hcdrive:drive-action'
 

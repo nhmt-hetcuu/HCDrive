@@ -21,6 +21,7 @@ import { DriveDetailsSection } from '@/components/drive/DriveDetailsSection'
 import { formatBytes, formatDate, API_URL } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { isGoogleFile, isTextEditable, startDriveAction } from '@/lib/drive-actions'
+import { getStoredUser } from '@/lib/auth'
 
 function DetailRow({
   icon: Icon,
@@ -202,10 +203,14 @@ export function DetailsPanel({
                           variant="outline"
                           size="sm"
                           className="h-7 gap-1 text-[11px] flex-1 border-blue-200 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300"
-                          onClick={() => startDriveAction({ action: 'temporary_edit', file })}
+                          onClick={() => startDriveAction({ action: 'auto_edit', file })}
                         >
                           <Sparkles className="h-3 w-3 text-blue-600 dark:text-blue-400" />
-                          <span>{vi ? 'Cấp quyền sửa' : 'Grant Edit'}</span>
+                          <span>
+                            {getStoredUser()?.googleLogin?.isLoggedInWithGoogle
+                              ? (vi ? 'Mở & Sửa nhanh' : 'Auto Edit')
+                              : (vi ? 'Cấp quyền sửa' : 'Grant Edit')}
+                          </span>
                         </Button>
                       )}
                     </div>

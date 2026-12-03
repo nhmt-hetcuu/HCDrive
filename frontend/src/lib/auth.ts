@@ -1,3 +1,9 @@
+export type GoogleLoginInfo = {
+  isLoggedInWithGoogle: boolean
+  primaryEmail: string | null
+  emails: string[]
+}
+
 export type AuthUser = {
   id: string
   name: string
@@ -6,8 +12,8 @@ export type AuthUser = {
   status?: string
   isAdmin?: boolean
   hasPassword?: boolean
-  /** Office uploads become Google Docs/Sheets/Slides (Settings → General). */
   convertUploads?: boolean
+  googleLogin?: GoogleLoginInfo
 }
 
 const ACCESS_TOKEN_KEY = 'hcdrive.accessToken'

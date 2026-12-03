@@ -1,11 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { useLocation } from 'react-router-dom'
 import { CheckCircle2, Download, Lock, MessageSquare, RotateCcw, Trash2, Unlock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DummyModal } from '@/components/drive/DummyModal'
 import { TemporaryEditModal } from '@/components/drive/TemporaryEditModal'
 import { TextEditorModal } from '@/components/drive/TextEditorModal'
 import { apiFetch, formatBytes, formatDate } from '@/lib/api'
+import { getStoredUser } from '@/lib/auth'
 import { useLanguage } from '@/context/LanguageContext'
 import { useSnackbar } from '@/context/SnackbarContext'
 import { downloadWithAuth, fileKey, notifyFilesChanged, onDriveAction, type DriveAction } from '@/lib/drive-actions'
@@ -64,23 +64,71 @@ export function DriveFeatureHost() {
   const { lang } = useLanguage()
   const vi = lang === 'vi'
   const { showSnackbar } = useSnackbar()
-  const location = useLocation()
-  const [dialog, setDialog] = useState<{ action: Exclude<DriveAction, 'copy'>; file: FileItem } | null>(null)
-
-  // The folder open in All files, for new Google Docs.
-  const openFolderId = location.pathname.startsWith('/all-files') ? new URLSearchParams(location.search).get('folderId') : null
+  const [dialog, setDialog] = useState<{ action: Exclude<DriveAction, 'copy' | 'auto_edit'>; file: FileItem } | null>(null)
 
   useEffect(() => onDriveAction((detail) => {
-    if (detail.action === 'new-google-doc') {
-      createGoogleDoc(detail.kind).catch(() => undefined)
-      return
-    }
     if (detail.action === 'copy') {
       copyFile(detail.file).catch(() => undefined)
       return
     }
+    if (detail.action === 'auto_edit') {
+      autoEditFile(detail.file).catch(() => undefined)
+      return
+    }
     setDialog({ action: detail.action, file: detail.file })
-  }), [openFolderId, vi])
+  }), [vi])
+
+  async function autoEditFile(file: FileItem) {
+    const storedUser = getStoredUser()
+    if (!storedUser?.googleLogin?.isLoggedInWithGoogle) {
+      setDialog({ action: 'temporary_edit', file })
+      return
+    }
+
+    const tab = window.open('about:blank', '_blank')
+    try {
+      const res = await apiFetch<{
+        status: 'owner' | 'granted' | 'google_login_required'
+        targetEmail?: string
+        editUrl?: string
+        message?: string
+      }>(`/files/${fileKey(file)}/auto-edit`, {
+        method: 'POST',
+        body: JSON.stringify({ duration: '1h', accountId: file.accountId }),
+      })
+
+      if (res.status === 'google_login_required') {
+        tab?.close()
+        setDialog({ action: 'temporary_edit', file })
+        return
+      }
+
+      if (res.editUrl) {
+        if (tab) tab.location.href = res.editUrl
+        else window.open(res.editUrl, '_blank')
+      } else {
+        tab?.close()
+      }
+
+      if (res.status === 'owner') {
+        showSnackbar(
+          vi
+            ? `Đang mở chỉnh sửa với tài khoản ${res.targetEmail}`
+            : `Opening editor with ${res.targetEmail}`
+        )
+      } else {
+        showSnackbar(
+          vi
+            ? `Đã tự động cấp quyền sửa (1h) cho ${res.targetEmail} & đang mở`
+            : `Auto-granted 1h edit permission for ${res.targetEmail}`
+        )
+      }
+    } catch (error) {
+      tab?.close()
+      showSnackbar(errorText(error, vi ? 'Không thể tự động cấp quyền chỉnh sửa' : 'Could not auto-grant edit access'))
+      setDialog({ action: 'temporary_edit', file })
+    }
+  }
 
   async function copyFile(file: FileItem) {
     showSnackbar(vi ? `Đang tạo bản sao của "${file.name}"...` : `Copying "${file.name}"...`)
@@ -90,21 +138,6 @@ export function DriveFeatureHost() {
       notifyFilesChanged()
     } catch (error) {
       showSnackbar(errorText(error, vi ? 'Không tạo được bản sao' : 'Could not copy'))
-    }
-  }
-
-  async function createGoogleDoc(kind: 'document' | 'spreadsheet' | 'presentation' | 'form') {
-    // Opened before the request, while the click still counts, or the browser blocks the pop-up.
-    const tab = window.open('about:blank', '_blank')
-    try {
-      const data = await apiFetch<{ webViewLink: string | null; file: { name: string } }>('/files/google-doc', { method: 'POST', body: JSON.stringify({ kind, folderId: openFolderId }) })
-      if (tab && data.webViewLink) tab.location.href = data.webViewLink
-      else tab?.close()
-      showSnackbar(vi ? `Đã tạo "${data.file.name}"` : `Created "${data.file.name}"`)
-      notifyFilesChanged()
-    } catch (error) {
-      tab?.close()
-      showSnackbar(errorText(error, vi ? 'Không tạo được tệp' : 'Could not create the file'))
     }
   }
 
@@ -249,7 +282,7 @@ function VersionsDialog({ file, vi, onClose, notify }: DialogProps) {
   return (
     <DummyModal open title={vi ? 'Quản lý phiên bản' : 'Manage versions'} description={file.name} onClose={onClose} className="sm:max-w-xl">
       {!data ? <p className="py-4 text-sm text-slate-400">{vi ? 'Đang tải...' : 'Loading...'}</p> : null}
-      {data?.isGoogleDoc ? <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">{vi ? 'Với Google Tài liệu/Trang tính/Trang trình bày, Google chỉ cho tải các phiên bản cũ về; khôi phục thì mở tệp trên Google → Lịch sử phiên bản.' : 'For Google Docs/Sheets/Slides, older versions can be downloaded; restore them in Google Drive → Version history.'}</p> : null}
+      {data?.isGoogleDoc ? <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">{vi ? 'Với tệp trực tuyến của Google, chỉ có thể tải các phiên bản cũ về; để khôi phục hãy mở tệp trên Google Drive → Lịch sử phiên bản.' : 'For Google native files, older versions can be downloaded; restore them in Google Drive → Version history.'}</p> : null}
       <ul className="max-h-[55vh] divide-y divide-slate-100 dark:divide-slate-800 overflow-y-auto">
         {revisions.map((revision) => {
           const isLatest = revision.id === latestId

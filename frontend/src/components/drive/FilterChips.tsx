@@ -97,9 +97,9 @@ export function FilterChips({
 
   const kindOptions = [
     { value: 'folder', label: vi ? 'Thư mục' : 'Folders' },
-    { value: 'doc', label: vi ? 'Tài liệu (Docs/Word)' : 'Documents' },
-    { value: 'sheet', label: vi ? 'Bảng tính (Sheets/Excel)' : 'Spreadsheets' },
-    { value: 'slide', label: vi ? 'Bản trình bày (Slides)' : 'Presentations' },
+    { value: 'doc', label: vi ? 'Tài liệu (Word/Văn bản)' : 'Documents' },
+    { value: 'sheet', label: vi ? 'Bảng tính (Excel/CSV)' : 'Spreadsheets' },
+    { value: 'slide', label: vi ? 'Bản trình bày (PowerPoint)' : 'Presentations' },
     { value: 'pdf', label: 'PDF' },
     { value: 'image', label: vi ? 'Hình ảnh' : 'Images' },
     { value: 'video', label: 'Video' },

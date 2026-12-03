@@ -33,6 +33,8 @@ publicRouter.get('/thumbnails/:token', async (req, res, next) => {
       },
       include: { connectedAccount: true },
     })
+    let resolvedAccount = file?.connectedAccount ?? null
+    let resolvedProviderFileId = file?.providerFileId ?? fileId
     if (!file) {
       const accounts = await prisma.connectedAccount.findMany({
         where: { provider: 'google_drive', status: 'connected' },
@@ -42,53 +44,41 @@ publicRouter.get('/thumbnails/:token', async (req, res, next) => {
           const auth = await getAuthedGoogleClient(acc)
           const meta = await getGoogleDriveClient(auth, getAccountProxyUrl(acc)).files.get({
             fileId,
-            fields: 'id, name, mimeType, size, thumbnailLink, trashed',
+            fields: 'id, thumbnailLink',
             supportsAllDrives: true,
           })
           if (meta.data.id) {
             rememberThumbnailLink(fileId, meta.data.thumbnailLink ?? null)
-            file = await prisma.file.create({
-              data: {
-                userId: acc.userId || '',
-                connectedAccountId: acc.id,
-                provider: 'google_drive',
-                providerFileId: meta.data.id,
-                name: meta.data.name || fileId,
-                mimeType: meta.data.mimeType || 'application/octet-stream',
-                sizeBytes: BigInt(meta.data.size || 0),
-                status: meta.data.trashed ? 'deleted' : 'active',
-                deletedAt: meta.data.trashed ? new Date() : null,
-              },
-              include: { connectedAccount: true },
-            }).catch(() => null)
-            if (file) break
+            resolvedAccount = acc
+            resolvedProviderFileId = meta.data.id
+            break
           }
         } catch {
           // try next account
         }
       }
     }
-    if (!file) return res.status(404).end()
-    const auth = await getAuthedGoogleClient(file.connectedAccount)
+    if (!resolvedAccount) return res.status(404).end()
+    const auth = await getAuthedGoogleClient(resolvedAccount)
     // Usually known from the folder listing; asking Drive is the fallback, skipped while rate limited.
-    let link = cachedThumbnailLink(file.providerFileId)
+    let link = cachedThumbnailLink(resolvedProviderFileId)
     if (!link) {
-      if (googlePausedFor(file.connectedAccountId) > 0) return res.status(503).setHeader('Retry-After', '60').end()
+      if (googlePausedFor(resolvedAccount.id) > 0) return res.status(503).setHeader('Retry-After', '60').end()
       try {
-        const meta = await getGoogleDriveClient(auth, getAccountProxyUrl(file.connectedAccount)).files.get({ fileId: file.providerFileId, fields: 'thumbnailLink', supportsAllDrives: true })
+        const meta = await getGoogleDriveClient(auth, getAccountProxyUrl(resolvedAccount)).files.get({ fileId: resolvedProviderFileId, fields: 'thumbnailLink', supportsAllDrives: true })
         link = meta.data.thumbnailLink ?? null
       } catch (error) {
-        noteGoogleError(file.connectedAccountId, error)
+        noteGoogleError(resolvedAccount.id, error)
         throw error
       }
       if (!link) return res.status(404).end()
-      rememberThumbnailLink(file.providerFileId, link)
+      rememberThumbnailLink(resolvedProviderFileId, link)
     }
     const url = link.replace(/=s\d+$/, `=s${size}`)
     const headers = Object.fromEntries(Object.entries(await auth.getRequestHeaders()).map(([key, value]) => [key, String(value)]))
-    const image = await fetch(url, { headers, dispatcher: getUndiciDispatcher(getAccountProxyUrl(file.connectedAccount)) } as RequestInit)
+    const image = await fetch(url, { headers, dispatcher: getUndiciDispatcher(getAccountProxyUrl(resolvedAccount)) } as RequestInit)
     if (!image.ok || !image.body) {
-      forgetThumbnailLink(file.providerFileId)
+      forgetThumbnailLink(resolvedProviderFileId)
       return res.status(404).end()
     }
     res.setHeader('Content-Type', image.headers.get('content-type') ?? 'image/jpeg')

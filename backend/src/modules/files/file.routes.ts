@@ -24,7 +24,8 @@ import { ownedBy, requireOwned, type OwnedRequest } from '../../middleware/owner
 import { exportExtension, mountDriveFeatureRoutes, thumbnailUrlFor } from '../google/drive-features.js'
 import { copySingleFile } from './cross-account-copy.js'
 import { getCacheProgress, deleteCacheFile, readCacheMeta, getCacheDataPath } from '../../services/temp-cache.service.js'
-import { grantTemporaryEdit, getTemporaryEditGrants, revokeTemporaryEdit } from '../google/temporary-permission.service.js'
+import { grantTemporaryEdit, getTemporaryEditGrants, revokeTemporaryEdit, autoGrantEditForCurrentUser, canUserEditFile } from '../google/temporary-permission.service.js'
+import { getUserGoogleLoginInfo } from '../../utils/google-identity.js'
 
 
 
@@ -776,11 +777,46 @@ export async function resolveFileOrFromDrive(
       providerFileId: fileId,
       status: 'active',
       connectedAccount: { status: 'connected' },
+      ...(targetAccountId ? { connectedAccountId: targetAccountId } : {}),
       OR: [{ userId }, { connectedAccount: { isShared: true } }],
     },
     include: { connectedAccount: true, folder: { select: { id: true, name: true } } },
   })
   if (file) return file
+
+  // 2b. Check if user has an active WorkspaceInvite for this file or its folder
+  const [userRow, googleLogin] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { email: true } }),
+    getUserGoogleLoginInfo(userId),
+  ])
+  const candidateEmails = Array.from(
+    new Set([userRow?.email?.trim().toLowerCase(), ...googleLogin.emails].filter((e): e is string => Boolean(e)))
+  )
+  if (candidateEmails.length > 0) {
+    const candidateFile = await prisma.file.findFirst({
+      where: {
+        OR: [{ id: fileId }, { providerFileId: fileId }],
+        status: 'active',
+        connectedAccount: { status: 'connected' },
+        ...(targetAccountId ? { connectedAccountId: targetAccountId } : {}),
+      },
+      include: { connectedAccount: true, folder: { select: { id: true, name: true } } },
+    })
+    if (candidateFile) {
+      const invite = await prisma.workspaceInvite.findFirst({
+        where: {
+          revokedAt: null,
+          inviteeEmail: { in: candidateEmails },
+          OR: [
+            { targetType: 'file', targetId: candidateFile.id },
+            ...(candidateFile.folderId ? [{ targetType: 'folder', targetId: candidateFile.folderId }] : []),
+          ],
+        },
+        select: { id: true },
+      })
+      if (invite) return candidateFile
+    }
+  }
 
   // 3. Not in DB! Check connected accounts directly on Google Drive (Multi-Drive live resolution)
   const accounts = await prisma.connectedAccount.findMany({
@@ -930,7 +966,13 @@ fileRouter.get('/:id/share', async (req: AuthRequest, res, next) => {
   try {
     const fileId = String(req.params.id)
     const file = await prisma.file.findFirst({
-      where: { OR: [{ id: fileId }, { providerFileId: fileId }], status: 'active' },
+      where: {
+        status: 'active',
+        AND: [
+          { OR: [{ id: fileId }, { providerFileId: fileId }] },
+          { OR: [{ userId: req.user!.id }, { connectedAccount: { isShared: true } }] },
+        ],
+      },
       select: { id: true },
     })
     if (!file) return res.json({ url: null })
@@ -1201,6 +1243,27 @@ mountDrivePermissionRoutes(fileRouter, async (req) => {
 })
 
 // --- Temporary Edit Permission (1h or 24h, blocked on public shared folders/files) ---
+fileRouter.post('/:id/auto-edit', async (req: AuthRequest, res, next) => {
+  try {
+    const schema = z.object({
+      duration: z.enum(['1h', '24h']).default('1h'),
+      preferredEmail: z.string().email().optional(),
+      accountId: z.string().optional(),
+    })
+    const { duration, preferredEmail, accountId } = schema.parse(req.body ?? {})
+    const file = await resolveFileOrFromDrive(String(req.params.id), req.user!.id, accountId)
+    if (!file) return res.status(404).json({ code: 'FILE_NOT_FOUND', message: 'Tệp không tồn tại.' })
+    if (file.provider !== 'google_drive') {
+      return res.status(400).json({ code: 'UNSUPPORTED_PROVIDER', message: 'Chỉ hỗ trợ tệp Google Drive.' })
+    }
+
+    const result = await autoGrantEditForCurrentUser(file, req.user!.id, duration, preferredEmail)
+    return res.json(result)
+  } catch (error) {
+    return next(error)
+  }
+})
+
 fileRouter.get('/:id/temporary-edit-grant', async (req: AuthRequest, res, next) => {
   try {
     const file = await resolveFileOrFromDrive(String(req.params.id), req.user!.id)
@@ -1208,8 +1271,12 @@ fileRouter.get('/:id/temporary-edit-grant', async (req: AuthRequest, res, next) 
     if (file.provider !== 'google_drive') {
       return res.status(400).json({ code: 'UNSUPPORTED_PROVIDER', message: 'Chỉ hỗ trợ tệp Google Drive.' })
     }
-    const grants = await getTemporaryEditGrants(file)
-    return res.json({ grants })
+    const [grants, googleLogin, access] = await Promise.all([
+      getTemporaryEditGrants(file, req.user!.id),
+      getUserGoogleLoginInfo(req.user!.id),
+      canUserEditFile(file, req.user!.id),
+    ])
+    return res.json({ grants, googleLogin, isManager: access.isManager })
   } catch (error) {
     return next(error)
   }
@@ -1228,7 +1295,7 @@ fileRouter.post('/:id/temporary-edit-grant', async (req: AuthRequest, res, next)
       return res.status(400).json({ code: 'UNSUPPORTED_PROVIDER', message: 'Chỉ hỗ trợ tệp Google Drive.' })
     }
 
-    const result = await grantTemporaryEdit(file, req.user!.id, targetEmail, duration)
+    const result = await grantTemporaryEdit(file, req.user!.id, targetEmail, duration, { allowSelfGrant: true })
     return res.json(result)
   } catch (error) {
     return next(error)
@@ -1241,7 +1308,7 @@ fileRouter.delete('/:id/temporary-edit-grant', async (req: AuthRequest, res, nex
       targetEmail: z.string().email().optional(),
       permissionId: z.string().optional(),
     })
-    const { targetEmail, permissionId } = schema.parse(req.body || req.query)
+    const { targetEmail, permissionId } = schema.parse({ ...req.query, ...(req.body ?? {}) })
     const file = await resolveFileOrFromDrive(String(req.params.id), req.user!.id)
     if (!file) return res.status(404).json({ code: 'FILE_NOT_FOUND', message: 'Tệp không tồn tại.' })
     if (file.provider !== 'google_drive') {
@@ -1274,16 +1341,18 @@ fileRouter.get('/:id/text-content', async (req: AuthRequest, res, next) => {
       const client = createS3Client(config)
       const response = await client.send(new GetObjectCommand({ Bucket: config.bucket, Key: file.providerFileId }))
       const text = await (response.Body as any).transformToString('utf-8')
+      const access = await canUserEditFile(file, req.user!.id)
       return res.json({
         name: file.name,
         mimeType: file.mimeType,
         content: text,
         isGoogleDoc: false,
-        canSaveDirectly: true,
+        canSaveDirectly: access.allowed,
+        ...(!access.allowed ? { message: 'Bạn chỉ có quyền xem tệp này trên HCDrive.' } : {}),
       })
     }
 
-    // Google Docs proprietary document
+    // Google native proprietary document
     if (file.mimeType === 'application/vnd.google-apps.document') {
       const auth = await getAuthedGoogleClient(file.connectedAccount)
       const drive = getGoogleDriveClient(auth, getAccountProxyUrl(file.connectedAccount))
@@ -1298,7 +1367,7 @@ fileRouter.get('/:id/text-content', async (req: AuthRequest, res, next) => {
         content: text,
         isGoogleDoc: true,
         canSaveDirectly: false,
-        message: 'Đây là tệp Google Docs. Để chỉnh sửa đầy đủ định dạng và lưu lại, bạn có thể sử dụng chức năng "Tự cấp quyền chỉnh sửa" (1h hoặc 24h).',
+        message: 'Tệp này ở định dạng trực tuyến của Google. Để chỉnh sửa đầy đủ định dạng và lưu lại, hãy dùng tính năng tự động cấp quyền chỉnh sửa cho tài khoản Google của bạn.',
       })
     }
 
@@ -1318,12 +1387,15 @@ fileRouter.get('/:id/text-content', async (req: AuthRequest, res, next) => {
       text = typeof resDrive.data === 'string' ? resDrive.data : String(resDrive.data || '')
     }
 
+    const access = await canUserEditFile(file, req.user!.id)
+
     return res.json({
       name: file.name,
       mimeType: file.mimeType,
       content: text,
       isGoogleDoc: false,
-      canSaveDirectly: true,
+      canSaveDirectly: access.allowed,
+      ...(!access.allowed ? { message: 'Bạn chỉ có quyền xem tệp này trên HCDrive.' } : {}),
     })
   } catch (error) {
     return next(error)
@@ -1335,16 +1407,30 @@ fileRouter.put('/:id/text-content', async (req: AuthRequest, res, next) => {
     const file = await resolveFileOrFromDrive(String(req.params.id), req.user!.id)
     if (!file) return res.status(404).json({ code: 'FILE_NOT_FOUND', message: 'Tệp không tồn tại.' })
 
+    const access = await canUserEditFile(file, req.user!.id)
+    if (!access.allowed) {
+      return res.status(403).json({
+        code: 'PERMISSION_DENIED',
+        message: 'Bạn không có quyền chỉnh sửa tệp này trên HCDrive.',
+      })
+    }
+
     const { content } = z.object({ content: z.string() }).parse(req.body)
 
     if (file.mimeType === 'application/vnd.google-apps.document') {
       return res.status(400).json({
         code: 'GOOGLE_DOC_DIRECT_SAVE_UNSUPPORTED',
-        message: 'Tệp Google Docs độc quyền không hỗ trợ lưu dạng văn bản thô trực tiếp. Vui lòng sử dụng tính năng "Tự cấp quyền chỉnh sửa tạm thời" (1h hoặc 24h) để mở và chỉnh sửa trực tiếp trên Google Docs.',
+        message: 'Tệp định dạng trực tuyến của Google không hỗ trợ lưu dạng văn bản thô trực tiếp. Vui lòng sử dụng tính năng cấp quyền chỉnh sửa cho tài khoản Google của bạn.',
       })
     }
 
     const buffer = Buffer.from(content, 'utf-8')
+    if (buffer.length > 10 * 1024 * 1024) {
+      return res.status(400).json({
+        code: 'FILE_TOO_LARGE',
+        message: 'Nội dung vượt quá giới hạn 10MB.',
+      })
+    }
     const newSizeBytes = BigInt(buffer.length)
 
     if (file.provider === 's3') {

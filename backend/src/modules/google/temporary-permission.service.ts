@@ -7,6 +7,8 @@ import { getAuthedGoogleClient, getGoogleDriveClient } from './google.service.js
 import { getAccountProxyUrl } from '../../utils/proxy.js'
 import { shareError } from './drive-sharing.js'
 import { createAuditLog } from '../../utils/audit.js'
+import { isAdminUser } from '../../middleware/admin.middleware.js'
+import { getUserGoogleLoginInfo } from '../../utils/google-identity.js'
 
 export type TemporaryEditGrant = {
   id: string
@@ -115,11 +117,14 @@ export async function cleanupExpiredGrants(): Promise<number> {
   }
 
   for (const grant of expiredList) {
+    let shouldRemove = false
     try {
       const account = await prisma.connectedAccount.findUnique({
         where: { id: grant.connectedAccountId },
       })
-      if (account && account.status === 'connected') {
+      if (!account || account.status !== 'connected') {
+        shouldRemove = true
+      } else {
         const auth = await getAuthedGoogleClient(account)
         const drive = getGoogleDriveClient(auth, getAccountProxyUrl(account))
         await drive.permissions.delete({
@@ -127,11 +132,12 @@ export async function cleanupExpiredGrants(): Promise<number> {
           permissionId: grant.permissionId,
           supportsAllDrives: true,
         }).catch((err: any) => {
-          // 404 means already deleted or expired by Google; ignore
-          if (err?.status !== 404 && err?.code !== 404) {
-            console.warn(`[TemporaryPermissionService] Failed to delete permission ${grant.permissionId}:`, err?.message || err)
+          const status = err?.status ?? err?.code ?? err?.response?.status
+          if (status !== 404 && status !== 403) {
+            throw err
           }
         })
+        shouldRemove = true
       }
       await createAuditLog(grant.userId, 'TEMPORARY_EDIT_EXPIRED', 'file', grant.fileId, {
         targetEmail: grant.targetEmail,
@@ -139,9 +145,15 @@ export async function cleanupExpiredGrants(): Promise<number> {
       })
     } catch (e) {
       console.warn(`[TemporaryPermissionService] Error processing expired grant ${grant.id}:`, e)
+      // Drop stale grants older than 24h past expiry to prevent infinite retries on deleted files
+      if (grant.expiresAt < now - 24 * 60 * 60 * 1000) {
+        shouldRemove = true
+      }
     } finally {
-      grantsMap.delete(grant.id)
-      revokedCount++
+      if (shouldRemove) {
+        grantsMap.delete(grant.id)
+        revokedCount++
+      }
     }
   }
 
@@ -153,16 +165,65 @@ export async function cleanupExpiredGrants(): Promise<number> {
 }
 
 /**
+ * Checks whether a user can edit a file on HCDrive:
+ * - isManager: file uploader/owner, connected storage account owner, or HCDrive administrator.
+ * - allowed: isManager OR has an active WorkspaceInvite with role='editor' for the file or its folder.
+ */
+export async function canUserEditFile(
+  file: Pick<FileWithAccount, 'id' | 'userId' | 'folderId' | 'connectedAccount'>,
+  userId: string
+): Promise<{ allowed: boolean; isManager: boolean }> {
+  const isManager =
+    file.userId === userId ||
+    file.connectedAccount.userId === userId ||
+    (await isAdminUser(userId))
+
+  if (isManager) {
+    return { allowed: true, isManager: true }
+  }
+
+  const [user, googleLogin] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { email: true } }),
+    getUserGoogleLoginInfo(userId),
+  ])
+  const candidateEmails = Array.from(
+    new Set([user?.email?.trim().toLowerCase(), ...googleLogin.emails].filter((e): e is string => Boolean(e)))
+  )
+  if (candidateEmails.length === 0) {
+    return { allowed: false, isManager: false }
+  }
+
+  const invite = await prisma.workspaceInvite.findFirst({
+    where: {
+      revokedAt: null,
+      role: 'editor',
+      inviteeEmail: { in: candidateEmails },
+      OR: [
+        { targetType: 'file', targetId: file.id },
+        ...(file.folderId ? [{ targetType: 'folder', targetId: file.folderId }] : []),
+      ],
+    },
+    select: { id: true },
+  })
+
+  return { allowed: Boolean(invite), isManager: false }
+}
+
+/**
  * Verifies safety rules:
- * - User must have management rights on HCDrive.
- * - The file or its parent folder MUST NOT be shared with everyone (anyone with link).
+ * - User must have edit rights on HCDrive.
+ * - The file or any ancestor folder MUST NOT be shared with everyone (anyone with link).
  * - The file must not be in trash or locked with read-only restrictions.
  */
-export async function verifySafetyAndGetDriveClient(file: FileWithAccount, userId: string) {
-  // 1. User management permission in HCDrive
-  const isOwner = file.userId === userId || file.connectedAccount.userId === userId
-  if (!isOwner) {
-    throw shareError(403, 'PERMISSION_DENIED', 'Bạn không có quyền quản lý tệp này trên HCDrive.')
+export async function verifySafetyAndGetDriveClient(
+  file: FileWithAccount,
+  userId: string,
+  options: { allowInvitedEditor?: boolean } = {}
+) {
+  // 1. User edit/management permission in HCDrive
+  const access = await canUserEditFile(file, userId)
+  if (!access.allowed || (!options.allowInvitedEditor && !access.isManager)) {
+    throw shareError(403, 'PERMISSION_DENIED', 'Bạn không có quyền quản lý hoặc chỉnh sửa tệp này trên HCDrive.')
   }
 
   // 2. Storage account connected check
@@ -208,7 +269,7 @@ export async function verifySafetyAndGetDriveClient(file: FileWithAccount, userI
     throw shareError(403, 'FILE_LOCKED', 'Tệp đang bị khoá bảo vệ (Read-Only lock). Vui lòng mở khoá tệp trước khi thực hiện cấp quyền chỉnh sửa.')
   }
 
-  // 6. Check if file itself is shared with everyone (type: 'anyone')
+  // 6. Check if file itself (or inherited permissions) is shared with everyone (type: 'anyone')
   const fileHasAnyone = (meta.permissions || []).some((p) => p.type === 'anyone')
   if (fileHasAnyone) {
     throw shareError(
@@ -218,14 +279,18 @@ export async function verifySafetyAndGetDriveClient(file: FileWithAccount, userI
     )
   }
 
-  // 7. Check if any parent folder is shared with everyone (Public Folder Check)
-  const parents = meta.parents || []
-  for (const parentId of parents) {
-    if (parentId && parentId !== 'root') {
+  // 7. Check ancestor folders recursively (up to 5 levels) for "anyone with link" public sharing
+  const visitedParents = new Set<string>()
+  let frontier: string[] = [...(meta.parents || [])]
+  for (let depth = 0; depth < 5 && frontier.length > 0; depth++) {
+    const nextFrontier: string[] = []
+    for (const parentId of frontier) {
+      if (!parentId || parentId === 'root' || visitedParents.has(parentId)) continue
+      visitedParents.add(parentId)
       try {
         const parentRes = await drive.files.get({
           fileId: parentId,
-          fields: 'id, name, permissions(id, type, role)',
+          fields: 'id, name, parents, permissions(id, type, role)',
           supportsAllDrives: true,
         })
         const parentHasAnyone = (parentRes.data.permissions || []).some((p) => p.type === 'anyone')
@@ -236,16 +301,19 @@ export async function verifySafetyAndGetDriveClient(file: FileWithAccount, userI
             `Thư mục chứa tệp ("${parentRes.data.name || 'Thư mục cha'}") đang được chia sẻ cho mọi người ("Bất kỳ ai có đường liên kết"). Không cho phép tự cấp quyền chỉnh sửa cho tệp trong thư mục công khai.`
           )
         }
+        if (parentRes.data.parents) {
+          nextFrontier.push(...parentRes.data.parents)
+        }
       } catch (err: any) {
         if (err?.code === 'FOLDER_SHARED_PUBLIC_NOT_ALLOWED' || err?.status === 403) {
           throw err
         }
-        // If parent metadata lookup fails with not found, continue
       }
     }
+    frontier = nextFrontier
   }
 
-  return { drive, meta }
+  return { drive, meta, access }
 }
 
 /**
@@ -255,7 +323,8 @@ export async function grantTemporaryEdit(
   file: FileWithAccount,
   userId: string,
   targetEmail: string,
-  duration: '1h' | '24h' = '1h'
+  duration: '1h' | '24h' = '1h',
+  options: { allowSelfGrant?: boolean } = {}
 ) {
   ensureLoaded()
   await cleanupExpiredGrants()
@@ -265,24 +334,35 @@ export async function grantTemporaryEdit(
   const expiresAt = new Date(Date.now() + durationMs)
   const editUrl = getGoogleEditUrl(file.providerFileId, file.mimeType, normalizedEmail)
 
+  const access = await canUserEditFile(file, userId)
+  if (!access.allowed) {
+    throw shareError(403, 'PERMISSION_DENIED', 'Bạn không có quyền chỉnh sửa tệp này trên HCDrive.')
+  }
+  if (!access.isManager) {
+    const googleLogin = await getUserGoogleLoginInfo(userId)
+    if (!options.allowSelfGrant || !googleLogin.emails.includes(normalizedEmail)) {
+      throw shareError(403, 'PERMISSION_DENIED', 'Bạn chỉ có thể tự cấp quyền chỉnh sửa cho tài khoản Google đã đăng nhập của chính mình.')
+    }
+  }
+
   // Edge case 1: Email is the storage account owner itself
   if (file.connectedAccount.email.toLowerCase() === normalizedEmail) {
     return {
-      status: 'owner',
+      status: 'owner' as const,
       isOwner: true,
       targetEmail: normalizedEmail,
       duration,
       expiresAt: expiresAt.toISOString(),
       remainingSeconds: Math.floor(durationMs / 1000),
       editUrl,
-      message: 'Tài khoản của bạn là chủ sở hữu lưu trữ tệp này. Bạn có toàn quyền mở và chỉnh sửa trực tiếp.',
+      message: 'Tài khoản Google của bạn là chủ sở hữu lưu trữ tệp này. Bạn có toàn quyền mở và chỉnh sửa trực tiếp.',
     }
   }
 
   // Safety checks & obtain Drive client
-  const { drive, meta } = await verifySafetyAndGetDriveClient(file, userId)
+  const { drive, meta } = await verifySafetyAndGetDriveClient(file, userId, { allowInvitedEditor: true })
 
-  // Edge case 2: Check if email already has writer or owner permission on Google Drive
+  // Edge case 2: Check if email already has permission on Google Drive
   const existingPerm = (meta.permissions || []).find(
     (p) => p.emailAddress?.toLowerCase() === normalizedEmail
   )
@@ -293,7 +373,7 @@ export async function grantTemporaryEdit(
   if (existingPerm) {
     if (existingPerm.role === 'owner') {
       return {
-        status: 'owner',
+        status: 'owner' as const,
         isOwner: true,
         targetEmail: normalizedEmail,
         duration,
@@ -304,21 +384,31 @@ export async function grantTemporaryEdit(
       }
     }
 
-    if (existingPerm.role === 'writer') {
-      permissionId = existingPerm.id ?? null
-      // Try updating expirationTime if Workspace domain allows
-      if (permissionId) {
+    if (existingPerm.id) {
+      try {
+        const updated = await drive.permissions.update({
+          fileId: file.providerFileId,
+          permissionId: existingPerm.id,
+          requestBody: { role: 'writer', expirationTime: expiresAt.toISOString() },
+          fields: 'id, role, expirationTime',
+          supportsAllDrives: true,
+        })
+        permissionId = updated.data.id ?? existingPerm.id
+        googleExpirationSet = Boolean(updated.data.expirationTime)
+      } catch {
+        // Fallback: upgrade/keep writer role without expirationTime; HCDrive auto-revokes
         try {
           const updated = await drive.permissions.update({
             fileId: file.providerFileId,
-            permissionId,
-            requestBody: { role: 'writer', expirationTime: expiresAt.toISOString() },
+            permissionId: existingPerm.id,
+            requestBody: { role: 'writer' },
+            fields: 'id, role',
             supportsAllDrives: true,
           })
-          googleExpirationSet = Boolean(updated.data.expirationTime)
-        } catch {
-          // If Google rejects expiration date update, HCDrive handles revocation
+          permissionId = updated.data.id ?? existingPerm.id
           googleExpirationSet = false
+        } catch {
+          permissionId = existingPerm.role === 'writer' ? existingPerm.id : null
         }
       }
     }
@@ -411,30 +501,72 @@ export async function grantTemporaryEdit(
   })
 
   return {
-    status: 'granted',
+    status: 'granted' as const,
     grantId,
+    permissionId,
     targetEmail: normalizedEmail,
     duration,
     expiresAt: expiresAt.toISOString(),
     remainingSeconds: Math.floor(durationMs / 1000),
     editUrl,
     googleExpirationSet,
-    message: `Đã cấp quyền chỉnh sửa trong vòng ${duration === '24h' ? '24 giờ' : '1 tiếng'}. Sau thời gian này quyền sẽ tự động thu hồi.`,
+    message: `Đã cấp quyền chỉnh sửa cho ${normalizedEmail} trong vòng ${duration === '24h' ? '24 giờ' : '1 tiếng'}. Sau thời gian này quyền sẽ tự động thu hồi.`,
+  }
+}
+
+/**
+ * Automatically detects whether the user has a Google login on HCDrive and grants edit access
+ * for their Gmail across any connected HCDrive account without manual storage-account login.
+ */
+export async function autoGrantEditForCurrentUser(
+  file: FileWithAccount,
+  userId: string,
+  duration: '1h' | '24h' = '1h',
+  preferredEmail?: string
+) {
+  const googleLogin = await getUserGoogleLoginInfo(userId)
+  if (!googleLogin.isLoggedInWithGoogle || !googleLogin.primaryEmail) {
+    return {
+      status: 'google_login_required' as const,
+      isLoggedInWithGoogle: false,
+      googleLogin,
+      message: 'Bạn chưa đăng nhập hoặc liên kết tài khoản Google. Hãy liên kết tài khoản Google để HCDrive tự động cấp quyền chỉnh sửa cho Gmail của bạn trên nhiều tài khoản lưu trữ.',
+    }
+  }
+
+  const normalizedPreferred = preferredEmail?.trim().toLowerCase()
+  const targetEmail =
+    normalizedPreferred && googleLogin.emails.includes(normalizedPreferred)
+      ? normalizedPreferred
+      : googleLogin.primaryEmail
+
+  const result = await grantTemporaryEdit(file, userId, targetEmail, duration, { allowSelfGrant: true })
+  return {
+    ...result,
+    isLoggedInWithGoogle: true,
+    googleLogin,
   }
 }
 
 /**
  * Returns active temporary edit grants for this file.
  */
-export async function getTemporaryEditGrants(file: FileWithAccount) {
+export async function getTemporaryEditGrants(file: FileWithAccount, userId: string) {
   ensureLoaded()
   await cleanupExpiredGrants()
 
+  const access = await canUserEditFile(file, userId)
+  if (!access.allowed) {
+    throw shareError(403, 'PERMISSION_DENIED', 'Bạn không có quyền xem thông tin cấp quyền của tệp này.')
+  }
+
+  const allowedEmails = access.isManager ? null : new Set((await getUserGoogleLoginInfo(userId)).emails)
   const now = Date.now()
   const active: Array<TemporaryEditGrant & { remainingSeconds: number }> = []
 
   for (const g of grantsMap.values()) {
     if (g.providerFileId === file.providerFileId && g.expiresAt > now) {
+      if (allowedEmails && !allowedEmails.has(g.targetEmail.toLowerCase())) continue
       active.push({
         ...g,
         remainingSeconds: Math.max(0, Math.floor((g.expiresAt - now) / 1000)),
@@ -455,11 +587,20 @@ export async function revokeTemporaryEdit(
   permissionId?: string
 ) {
   ensureLoaded()
+
+  const access = await canUserEditFile(file, userId)
+  if (!access.allowed) {
+    throw shareError(403, 'PERMISSION_DENIED', 'Bạn không có quyền thu hồi quyền chỉnh sửa của tệp này.')
+  }
+
+  const allowedEmails = access.isManager ? null : new Set((await getUserGoogleLoginInfo(userId)).emails)
+
   const grants = Array.from(grantsMap.values()).filter(
     (g) =>
       g.providerFileId === file.providerFileId &&
       (!targetEmail || g.targetEmail.toLowerCase() === targetEmail.trim().toLowerCase()) &&
-      (!permissionId || g.permissionId === permissionId)
+      (!permissionId || g.permissionId === permissionId) &&
+      (!allowedEmails || allowedEmails.has(g.targetEmail.toLowerCase()))
   )
 
   if (grants.length === 0 && !permissionId && !targetEmail) {

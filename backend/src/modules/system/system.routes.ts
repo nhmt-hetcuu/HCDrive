@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { requireAuth, type AuthRequest } from '../../middleware/auth.middleware.js'
 import { requireAdmin, isAdminUser } from '../../middleware/admin.middleware.js'
 import { prisma } from '../../config/prisma.js'
-import { redisPublish } from '../../config/redis.js'
+import { redisDel, redisPublish } from '../../config/redis.js'
 import { decryptText, encryptText } from '../../utils/crypto.js'
 import { hashPassword } from '../../utils/password.js'
 import { getCustomConfig } from '../google/google.service.js'
@@ -591,10 +591,17 @@ systemRouter.patch('/users/:id', async (req: AuthRequest, res, next) => {
     })
 
     if (body.status === 'disabled') {
-      await prisma.userSession.updateMany({
+      const sessions = await prisma.userSession.findMany({
         where: { userId: targetId, revokedAt: null },
-        data: { revokedAt: new Date() }
+        select: { id: true },
       })
+      if (sessions.length > 0) {
+        await prisma.userSession.updateMany({
+          where: { id: { in: sessions.map((s) => s.id) } },
+          data: { revokedAt: new Date() },
+        })
+        await Promise.all(sessions.map((s) => redisDel(`auth:session:${s.id}`).catch(() => undefined)))
+      }
     }
 
     return res.json({ status: 'ok', user: updated })

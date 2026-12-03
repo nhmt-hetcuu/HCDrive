@@ -14,9 +14,9 @@ export type FilterValues = DriveFilters
 
 export const KIND_OPTIONS = [
   { value: 'folder', labelVi: 'Thư mục', labelEn: 'Folders' },
-  { value: 'doc', labelVi: 'Tài liệu (Docs/Word)', labelEn: 'Documents' },
-  { value: 'sheet', labelVi: 'Bảng tính (Sheets/Excel)', labelEn: 'Spreadsheets' },
-  { value: 'slide', labelVi: 'Bản trình bày (Slides)', labelEn: 'Presentations' },
+  { value: 'doc', labelVi: 'Tài liệu (Word/Văn bản)', labelEn: 'Documents' },
+  { value: 'sheet', labelVi: 'Bảng tính (Excel/CSV)', labelEn: 'Spreadsheets' },
+  { value: 'slide', labelVi: 'Bản trình bày (PowerPoint)', labelEn: 'Presentations' },
   { value: 'pdf', labelVi: 'Tệp PDF', labelEn: 'PDFs' },
   { value: 'image', labelVi: 'Hình ảnh', labelEn: 'Images' },
   { value: 'video', labelVi: 'Video', labelEn: 'Videos' },

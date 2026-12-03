@@ -26,7 +26,7 @@ import { DummyModal } from '@/components/drive/DummyModal'
 import { GoogleLogo } from '@/components/auth/GoogleLogo'
 import { apiFetch, formatAvatarUrl, formatDate, formatBytes, API_URL } from '@/lib/api'
 import { SecuritySettings } from '@/components/settings/SecuritySettings'
-import { getStoredUser, updateStoredUser, getAccessToken, clearAuthSession, type AuthUser } from '@/lib/auth'
+import { getStoredUser, updateStoredUser, takeReturnPath, getAccessToken, clearAuthSession, type AuthUser } from '@/lib/auth'
 import { useLanguage } from '@/context/LanguageContext'
 import { useSnackbar } from '@/context/SnackbarContext'
 import { saveTheme, type Theme } from '@/lib/theme'
@@ -374,17 +374,6 @@ export function SettingsPage() {
     }
   }
 
-  async function saveConvertUploads(value: boolean) {
-    try {
-      const data = await apiFetch<{ user: AuthUser }>('/auth/me', { method: 'PATCH', body: JSON.stringify({ convertUploads: value }) })
-      setUser(data.user)
-      updateStoredUser(data.user)
-      showSnackbar(value ? (vi ? 'Tệp Office tải lên sẽ được chuyển sang định dạng Google' : 'Office uploads will be converted') : (vi ? 'Tệp tải lên giữ nguyên định dạng' : 'Uploads keep their format'))
-    } catch (err) {
-      showSnackbar(err instanceof Error ? err.message : vi ? 'Không lưu được' : 'Could not save')
-    }
-  }
-
   // Google accounts that can sign in to this account (Settings → My account → Sign in with Google).
   type LoginIdentity = { id: string; email: string; displayName: string | null; avatarUrl: string | null; createdAt: string; lastLoginAt: string | null; isAccountEmail: boolean; canUnlink: boolean }
   const [identities, setIdentities] = useState<LoginIdentity[]>([])
@@ -415,7 +404,11 @@ export function SettingsPage() {
   async function unlinkIdentity(id: string) {
     setUnlinkingIdentityId(id)
     try {
-      await apiFetch(`/auth/identities/${id}`, { method: 'DELETE' })
+      const data = await apiFetch<{ user?: AuthUser }>(`/auth/identities/${id}`, { method: 'DELETE' })
+      if (data.user) {
+        setUser(data.user)
+        updateStoredUser(data.user)
+      }
       showSnackbar(vi ? 'Đã gỡ liên kết Google' : 'Google account unlinked')
       await loadIdentities()
     } catch (err) {
@@ -444,8 +437,16 @@ export function SettingsPage() {
     }
     if (handledLinkToken.current === token) return
     handledLinkToken.current = token
-    apiFetch<{ email: string }>('/auth/google/link/confirm', { method: 'POST', body: JSON.stringify({ token }) })
-      .then((data) => showSnackbar(vi ? `Đã liên kết ${data.email}. Từ giờ có thể đăng nhập bằng Google.` : `Linked ${data.email}. You can now sign in with Google.`))
+    apiFetch<{ email: string; user?: AuthUser }>('/auth/google/link/confirm', { method: 'POST', body: JSON.stringify({ token }) })
+      .then((data) => {
+        if (data.user) {
+          setUser(data.user)
+          updateStoredUser(data.user)
+        }
+        showSnackbar(vi ? `Đã liên kết ${data.email}. Từ giờ có thể đăng nhập và tự động cấp quyền sửa bằng Google.` : `Linked ${data.email}. You can now sign in and auto-edit with Google.`)
+        const returnTo = takeReturnPath('')
+        if (returnTo) navigate(returnTo, { replace: true })
+      })
       .catch((err) => showSnackbar(err instanceof Error ? err.message : vi ? 'Liên kết Google không thành công' : 'Linking Google failed'))
       .finally(() => {
         dropParams()
@@ -938,24 +939,6 @@ export function SettingsPage() {
                     <option value="en" className="dark:bg-[#1f1f1f]">English (United States)</option>
                   </select>
                 </div>
-              </div>
-
-              {/* Convert Office uploads to Google formats */}
-              <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="sm:w-56 shrink-0 font-medium text-slate-800 dark:text-slate-200">
-                  {vi ? 'Chuyển đổi tệp tải lên' : 'Convert uploads'}
-                </div>
-                <label className="flex flex-1 items-start gap-2 text-slate-600 dark:text-slate-300">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5"
-                    checked={Boolean(user?.convertUploads)}
-                    onChange={(e) => saveConvertUploads(e.target.checked)}
-                  />
-                  {vi
-                    ? 'Chuyển tệp Word, Excel, PowerPoint, CSV tải lên Google Drive thành Google Tài liệu, Trang tính, Trang trình bày (sửa được trên Google, không chiếm dung lượng như tệp gốc).'
-                    : 'Turn uploaded Word, Excel, PowerPoint and CSV files into Google Docs, Sheets and Slides.'}
-                </label>
               </div>
 
               {/* Theme */}

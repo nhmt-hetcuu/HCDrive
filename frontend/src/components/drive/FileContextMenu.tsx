@@ -21,6 +21,7 @@ import {
   FileCode,
 } from 'lucide-react'
 import { isGoogleDoc, isGoogleFile, isTextEditable, startDriveAction, type DriveAction } from '@/lib/drive-actions'
+import { getStoredUser } from '@/lib/auth'
 import type { FileItem } from '@/data/drive-data'
 import { useLanguage } from '@/context/LanguageContext'
 import { useMenuPosition } from '@/hooks/useMenuPosition'
@@ -113,6 +114,7 @@ export function FileContextMenu({
 
   if (!file) return null
   const googleFile = isGoogleFile(file)
+  const googleLogin = getStoredUser()?.googleLogin
   // Google Drive features (handled by DriveFeatureHost) close the menu and open their own dialog.
   const drive = (action: DriveAction) => () => {
     onClose()
@@ -142,17 +144,29 @@ export function FileContextMenu({
           />
         )}
         {googleFile && (
-          <MenuItem
-            icon={Sparkles}
-            label={vi ? 'Tự cấp quyền chỉnh sửa (1h / 24h)...' : 'Temporary edit permission (1h/24h)…'}
-            onClick={drive('temporary_edit')}
-          />
+          <>
+            <MenuItem
+              icon={Sparkles}
+              label={
+                googleLogin?.isLoggedInWithGoogle
+                  ? (vi ? `Mở & Tự động cấp quyền (${googleLogin.primaryEmail})` : `Auto-edit (${googleLogin.primaryEmail})`)
+                  : (vi ? 'Mở & Cấp quyền chỉnh sửa...' : 'Auto-edit (Link Google)...')
+              }
+              onClick={drive('auto_edit')}
+            />
+            <MenuItem
+              icon={Sparkles}
+              label={vi ? 'Quản lý quyền sửa tạm (1h / 24h)...' : 'Manage temporary edit (1h/24h)…'}
+              onClick={drive('temporary_edit')}
+            />
+          </>
         )}
         {file.providerFileId && (
           <MenuItem
             icon={ExternalLink}
             label={t('action.open_google_drive', 'Mở trên Google Drive')}
             onClick={() => {
+              onClose()
               const authUser = file.accountEmail ? `?authuser=${encodeURIComponent(file.accountEmail)}` : ''
               const url = file.webViewLink || `https://drive.google.com/file/d/${file.providerFileId}/view${authUser}`
               window.open(url, '_blank')

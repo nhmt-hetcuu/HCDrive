@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ShieldAlert,
   ShieldCheck,
@@ -11,17 +11,20 @@ import {
   Sparkles,
   Info,
   Loader2,
+  Link2,
 } from 'lucide-react'
 import { DummyModal } from '@/components/drive/DummyModal'
+import { GoogleLogo } from '@/components/auth/GoogleLogo'
 import { Button } from '@/components/ui/button'
 import { apiFetch } from '@/lib/api'
-import { getStoredUser } from '@/lib/auth'
+import { getStoredUser, rememberReturnPath, updateStoredUser, type AuthUser, type GoogleLoginInfo } from '@/lib/auth'
 import { useLanguage } from '@/context/LanguageContext'
 import { useSnackbar } from '@/context/SnackbarContext'
 import type { FileItem } from '@/data/drive-data'
 
 export type TemporaryGrant = {
   id: string
+  permissionId?: string
   targetEmail: string
   duration: '1h' | '24h'
   createdAt: number
@@ -42,32 +45,48 @@ export function TemporaryEditModal({ open, file, onClose }: TemporaryEditModalPr
   const { showSnackbar } = useSnackbar()
   const vi = lang === 'vi'
 
-  const user = useMemo(() => getStoredUser(), [])
+  const [user, setUser] = useState<AuthUser | null>(() => getStoredUser())
+  const [googleLogin, setGoogleLogin] = useState<GoogleLoginInfo | null>(() => getStoredUser()?.googleLogin ?? null)
+  const [isManager, setIsManager] = useState(true)
   const [targetEmail, setTargetEmail] = useState('')
   const [duration, setDuration] = useState<'1h' | '24h'>('1h')
   const [loading, setLoading] = useState(false)
+  const [linkingGoogle, setLinkingGoogle] = useState(false)
   const [fetchingGrants, setFetchingGrants] = useState(false)
   const [activeGrants, setActiveGrants] = useState<TemporaryGrant[]>([])
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [ownerInfo, setOwnerInfo] = useState<{ editUrl: string; message: string } | null>(null)
+  const copyTimerRef = useRef<number | null>(null)
 
   const fileId = file?.id || file?.providerFileId
 
-  // Initial load of email and active grants
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+    }
+  }, [])
+
+  // Initial load of user Google login state, email, and active grants
   useEffect(() => {
     if (!open || !file) return
     setErrorMsg(null)
     setOwnerInfo(null)
+    const freshUser = getStoredUser()
+    setUser(freshUser)
+    setGoogleLogin(freshUser?.googleLogin ?? null)
 
-    // Default target email to user's app email or file account email
-    const defaultEmail = user?.email || file.accountEmail || ''
+    const defaultEmail =
+      freshUser?.googleLogin?.primaryEmail ||
+      freshUser?.email ||
+      file.accountEmail ||
+      ''
     setTargetEmail(defaultEmail)
 
     if (fileId) {
-      loadGrants(fileId)
+      loadGrants(fileId, freshUser)
     }
-  }, [open, file, fileId, user])
+  }, [open, file, fileId])
 
   // Periodic tick for remainingSeconds countdown
   useEffect(() => {
@@ -85,15 +104,104 @@ export function TemporaryEditModal({ open, file, onClose }: TemporaryEditModalPr
     return () => clearInterval(timer)
   }, [open, activeGrants.length])
 
-  async function loadGrants(id: string) {
+  async function loadGrants(id: string, currentUser: AuthUser | null) {
     setFetchingGrants(true)
     try {
-      const res = await apiFetch<{ grants: TemporaryGrant[] }>(`/files/${id}/temporary-edit-grant`)
+      const res = await apiFetch<{
+        grants: TemporaryGrant[]
+        googleLogin?: GoogleLoginInfo
+        isManager?: boolean
+      }>(`/files/${id}/temporary-edit-grant`)
       setActiveGrants(res.grants || [])
-    } catch {
+      if (res.googleLogin) {
+        setGoogleLogin(res.googleLogin)
+        if (res.googleLogin.primaryEmail) {
+          setTargetEmail((prev) => prev || res.googleLogin!.primaryEmail!)
+        }
+        if (currentUser) {
+          updateStoredUser({ ...currentUser, googleLogin: res.googleLogin })
+        }
+      }
+      if (typeof res.isManager === 'boolean') {
+        setIsManager(res.isManager)
+      }
+    } catch (err: any) {
       setActiveGrants([])
+      if (err?.message) setErrorMsg(err.message)
     } finally {
       setFetchingGrants(false)
+    }
+  }
+
+  async function handleLinkGoogle() {
+    setLinkingGoogle(true)
+    try {
+      rememberReturnPath(`${window.location.pathname}${window.location.search}`)
+      const data = await apiFetch<{ url: string }>('/auth/google/link-url')
+      window.location.href = data.url
+    } catch (err: any) {
+      showSnackbar(err?.message || (vi ? 'Không mở được trang liên kết Google.' : 'Failed to start Google linking.'))
+      setLinkingGoogle(false)
+    }
+  }
+
+  async function handleAutoGrantAndOpen() {
+    if (!fileId) return
+    const tab = window.open('about:blank', '_blank')
+    setLoading(true)
+    setErrorMsg(null)
+    setOwnerInfo(null)
+    try {
+      const res = await apiFetch<{
+        status: 'owner' | 'granted' | 'google_login_required'
+        targetEmail?: string
+        editUrl?: string
+        message?: string
+      }>(`/files/${fileId}/auto-edit`, {
+        method: 'POST',
+        body: JSON.stringify({
+          duration,
+          preferredEmail: googleLogin?.emails.includes(targetEmail.trim().toLowerCase()) ? targetEmail.trim().toLowerCase() : undefined,
+          accountId: file?.accountId,
+        }),
+      })
+
+      if (res.status === 'google_login_required') {
+        tab?.close()
+        setErrorMsg(res.message || null)
+        return
+      }
+
+      if (res.editUrl) {
+        if (tab) tab.location.href = res.editUrl
+        else window.open(res.editUrl, '_blank')
+      } else {
+        tab?.close()
+      }
+
+      if (res.status === 'owner' && res.editUrl) {
+        setOwnerInfo({
+          editUrl: res.editUrl,
+          message:
+            res.message ||
+            (vi
+              ? 'Tài khoản Google của bạn là chủ sở hữu tệp này. Bạn có toàn quyền mở và chỉnh sửa trực tiếp.'
+              : 'Your Google account owns this file with full edit access.'),
+        })
+        showSnackbar(vi ? `Đang mở chỉnh sửa với ${res.targetEmail}` : `Opening editor as ${res.targetEmail}`)
+      } else {
+        showSnackbar(
+          vi
+            ? `Đã cấp quyền sửa (${duration}) cho ${res.targetEmail} & đang mở`
+            : `Granted ${duration} edit access to ${res.targetEmail}`
+        )
+        await loadGrants(fileId, user)
+      }
+    } catch (err: any) {
+      tab?.close()
+      setErrorMsg(err?.message || (vi ? 'Không thể tự động cấp quyền chỉnh sửa.' : 'Failed to auto-grant edit access.'))
+    } finally {
+      setLoading(false)
     }
   }
 
@@ -128,7 +236,7 @@ export function TemporaryEditModal({ open, file, onClose }: TemporaryEditModalPr
             ? `Đã cấp quyền chỉnh sửa trong vòng ${duration === '24h' ? '24 giờ' : '1 tiếng'}`
             : `Temporary edit granted for ${duration}`
         )
-        await loadGrants(fileId)
+        await loadGrants(fileId, user)
       }
     } catch (err: any) {
       const msg = err?.message || (vi ? 'Không thể cấp quyền chỉnh sửa.' : 'Failed to grant temporary edit.')
@@ -146,11 +254,11 @@ export function TemporaryEditModal({ open, file, onClose }: TemporaryEditModalPr
         method: 'DELETE',
         body: JSON.stringify({
           targetEmail: grant?.targetEmail,
-          permissionId: (grant as any)?.permissionId,
+          permissionId: grant?.permissionId,
         }),
       })
       showSnackbar(vi ? 'Đã thu hồi quyền chỉnh sửa' : 'Temporary edit revoked')
-      await loadGrants(fileId)
+      await loadGrants(fileId, user)
     } catch (err: any) {
       showSnackbar(err?.message || (vi ? 'Không thể thu hồi quyền' : 'Failed to revoke'))
     } finally {
@@ -162,7 +270,8 @@ export function TemporaryEditModal({ open, file, onClose }: TemporaryEditModalPr
     navigator.clipboard.writeText(url)
     setCopied(true)
     showSnackbar(vi ? 'Đã sao chép liên kết chỉnh sửa' : 'Edit link copied')
-    setTimeout(() => setCopied(false), 2000)
+    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = window.setTimeout(() => setCopied(false), 2000)
   }
 
   function formatRemaining(seconds: number): string {
@@ -174,6 +283,8 @@ export function TemporaryEditModal({ open, file, onClose }: TemporaryEditModalPr
     }
     return `${m}m ${s}s`
   }
+
+  const isGoogleLoggedIn = Boolean(googleLogin?.isLoggedInWithGoogle && googleLogin.primaryEmail)
 
   return (
     <DummyModal
@@ -187,7 +298,7 @@ export function TemporaryEditModal({ open, file, onClose }: TemporaryEditModalPr
           </div>
           <div>
             <h2 className="text-base font-medium text-slate-900 dark:text-slate-100">
-              {vi ? 'Tự cấp quyền chỉnh sửa tạm thời' : 'Temporary Google Edit Permission'}
+              {vi ? 'Cấp quyền chỉnh sửa qua Google' : 'Google Edit Access'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-sm">
               {file?.name || 'Google Drive File'}
@@ -197,6 +308,86 @@ export function TemporaryEditModal({ open, file, onClose }: TemporaryEditModalPr
       }
     >
       <div className="space-y-4 pt-2">
+        {/* Auto-detected Google Login Status Card */}
+        {isGoogleLoggedIn ? (
+          <div className="rounded-xl border border-blue-200/80 bg-blue-50/70 p-3.5 text-xs text-blue-900 dark:border-blue-900/50 dark:bg-blue-950/30 dark:text-blue-200 space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <GoogleLogo className="h-4 w-4 shrink-0" />
+                <div className="min-w-0">
+                  <p className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    {vi ? 'Đã nhận diện Google:' : 'Google account detected:'}{' '}
+                    <span className="text-blue-700 dark:text-blue-300 font-mono">{googleLogin?.primaryEmail}</span>
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                    {vi
+                      ? 'HCDrive tự động cấp quyền chỉnh sửa cho Gmail này trên mọi tài khoản lưu trữ của hệ thống mà không cần đăng nhập thủ công.'
+                      : 'HCDrive automatically grants edit access to this Gmail across all storage accounts without manual login.'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {googleLogin && googleLogin.emails.length > 1 && (
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {googleLogin.emails.map((email) => (
+                  <button
+                    key={email}
+                    type="button"
+                    onClick={() => setTargetEmail(email)}
+                    className={`px-2 py-0.5 rounded-full text-[11px] border transition cursor-pointer ${
+                      targetEmail.trim().toLowerCase() === email
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white/80 dark:bg-slate-900/60 border-blue-200 dark:border-blue-800 text-slate-700 dark:text-slate-300 hover:border-blue-400'
+                    }`}
+                  >
+                    {email}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Button
+                size="sm"
+                disabled={loading || fetchingGrants}
+                onClick={handleAutoGrantAndOpen}
+                className="h-8 gap-1.5 text-xs bg-blue-600 hover:bg-blue-700 text-white"
+              >
+                {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ExternalLink className="h-3.5 w-3.5" />}
+                <span>{vi ? `Mở & Tự động cấp quyền (${duration})` : `Auto-Grant (${duration}) & Open`}</span>
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/70 p-3.5 text-xs text-indigo-950 dark:border-indigo-900/50 dark:bg-indigo-950/30 dark:text-indigo-200 space-y-2.5">
+            <div className="flex items-start gap-2.5">
+              <Link2 className="h-4 w-4 shrink-0 mt-0.5 text-indigo-600 dark:text-indigo-400" />
+              <div className="space-y-1">
+                <p className="font-semibold">
+                  {vi ? 'Phát hiện bạn chưa đăng nhập / liên kết tài khoản Google' : 'No Google account linked to this session'}
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {vi
+                    ? 'Hãy liên kết 1 chạm tài khoản Google của bạn để HCDrive tự nhận diện Gmail và cấp quyền sửa file trên nhiều tài khoản lưu trữ mà không cần đăng nhập từng tài khoản thủ công.'
+                    : 'Link your Google account once so HCDrive can automatically detect your Gmail and grant edit access across multiple storage accounts without manual login.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                disabled={linkingGoogle}
+                onClick={handleLinkGoogle}
+                className="h-8 gap-2 text-xs bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 dark:bg-slate-900 dark:hover:bg-slate-800 dark:text-slate-100 dark:border-slate-700"
+              >
+                <GoogleLogo className="h-3.5 w-3.5" />
+                <span>{linkingGoogle ? (vi ? 'Đang chuyển hướng...' : 'Redirecting...') : (vi ? 'Liên kết tài khoản Google ngay' : 'Link Google account now')}</span>
+              </Button>
+            </div>
+          </div>
+        )}
+
         {/* Security Rule Warning Note */}
         <div className="flex items-start gap-2.5 rounded-xl border border-amber-200/70 bg-amber-50/70 p-3 text-xs text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-300">
           <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
@@ -238,7 +429,7 @@ export function TemporaryEditModal({ open, file, onClose }: TemporaryEditModalPr
                 rel="noreferrer"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium transition"
               >
-                <span>{vi ? 'Mở chỉnh sửa ngay trên Google' : 'Open in Google Docs'}</span>
+                <span>{vi ? 'Mở chỉnh sửa ngay trên Google' : 'Open to edit on Google'}</span>
                 <ExternalLink className="h-3.5 w-3.5" />
               </a>
               <Button
@@ -324,96 +515,101 @@ export function TemporaryEditModal({ open, file, onClose }: TemporaryEditModalPr
           </div>
         )}
 
-        {/* Grant Form */}
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4 space-y-3.5">
-          <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-            {vi ? 'Cấp quyền mới cho tài khoản Google:' : 'Grant edit access to Google account:'}
-          </div>
+        {/* Grant Form (Managers can grant any Gmail; invited editors can manage their own linked Gmail) */}
+        {(isManager || isGoogleLoggedIn) && (
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4 space-y-3.5">
+            <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+              {isManager
+                ? (vi ? 'Cấp quyền chỉnh sửa cho tài khoản Google:' : 'Grant edit access to Google account:')
+                : (vi ? 'Cấp quyền cho tài khoản Google của bạn:' : 'Grant edit access to your Google account:')}
+            </div>
 
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              {vi ? 'Địa chỉ Gmail / Google Workspace' : 'Google Email Address'}
-            </label>
-            <input
-              type="email"
-              value={targetEmail}
-              onChange={(e) => setTargetEmail(e.target.value)}
-              placeholder="example@gmail.com"
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-            {file?.accountEmail && file.accountEmail !== targetEmail && (
-              <button
-                type="button"
-                onClick={() => setTargetEmail(file.accountEmail || '')}
-                className="text-[11px] text-blue-600 hover:underline inline-flex items-center gap-1"
-              >
-                <span>{vi ? 'Dùng email lưu trữ:' : 'Use storage email:'}</span>
-                <span className="font-mono">{file.accountEmail}</span>
-              </button>
-            )}
-          </div>
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                {vi ? 'Địa chỉ Gmail / Google Workspace' : 'Google Email Address'}
+              </label>
+              <input
+                type="email"
+                value={targetEmail}
+                readOnly={!isManager}
+                onChange={(e) => setTargetEmail(e.target.value)}
+                placeholder="example@gmail.com"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 read-only:opacity-75"
+              />
+              {isManager && file?.accountEmail && file.accountEmail.toLowerCase() !== targetEmail.trim().toLowerCase() && (
+                <button
+                  type="button"
+                  onClick={() => setTargetEmail(file.accountEmail || '')}
+                  className="text-[11px] text-blue-600 hover:underline inline-flex items-center gap-1"
+                >
+                  <span>{vi ? 'Dùng email lưu trữ:' : 'Use storage email:'}</span>
+                  <span className="font-mono">{file.accountEmail}</span>
+                </button>
+              )}
+            </div>
 
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              {vi ? 'Thời hạn hiệu lực' : 'Duration'}
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setDuration('1h')}
-                className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition ${
-                  duration === '1h'
-                    ? 'border-blue-500 bg-blue-50/50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 ring-1 ring-blue-500'
-                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                }`}
-              >
-                <span className="text-xs font-semibold">{vi ? '1 tiếng (1 Giờ)' : '1 Hour (1h)'}</span>
-                <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                  {vi ? 'Phù hợp chỉnh sửa nhanh' : 'Quick edit session'}
-                </span>
-              </button>
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                {vi ? 'Thời hạn hiệu lực' : 'Duration'}
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDuration('1h')}
+                  className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition ${
+                    duration === '1h'
+                      ? 'border-blue-500 bg-blue-50/50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 ring-1 ring-blue-500'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                  }`}
+                >
+                  <span className="text-xs font-semibold">{vi ? '1 tiếng (1 Giờ)' : '1 Hour (1h)'}</span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                    {vi ? 'Phù hợp chỉnh sửa nhanh' : 'Quick edit session'}
+                  </span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => setDuration('24h')}
-                className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition ${
-                  duration === '24h'
-                    ? 'border-blue-500 bg-blue-50/50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 ring-1 ring-blue-500'
-                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                }`}
+                <button
+                  type="button"
+                  onClick={() => setDuration('24h')}
+                  className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition ${
+                    duration === '24h'
+                      ? 'border-blue-500 bg-blue-50/50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 ring-1 ring-blue-500'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                  }`}
+                >
+                  <span className="text-xs font-semibold">{vi ? '24 tiếng (1 Ngày)' : '24 Hours (24h)'}</span>
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                    {vi ? 'Phù hợp cộng tác dài' : 'Extended collaboration'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <Button variant="ghost" size="sm" onClick={onClose} disabled={loading} className="text-xs h-8">
+                {vi ? 'Đóng' : 'Close'}
+              </Button>
+              <Button
+                size="sm"
+                disabled={loading || !targetEmail.trim() || fetchingGrants}
+                onClick={handleGrant}
+                className="gap-1.5 text-xs h-8 bg-blue-600 hover:bg-blue-700 text-white"
               >
-                <span className="text-xs font-semibold">{vi ? '24 tiếng (1 Ngày)' : '24 Hours (24h)'}</span>
-                <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                  {vi ? 'Phù hợp cộng tác dài' : 'Extended collaboration'}
-                </span>
-              </button>
+                {loading ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>{vi ? 'Đang cấp quyền...' : 'Granting...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>{vi ? 'Cấp quyền chỉnh sửa' : 'Grant Permission'}</span>
+                  </>
+                )}
+              </Button>
             </div>
           </div>
-
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <Button variant="ghost" size="sm" onClick={onClose} disabled={loading} className="text-xs h-8">
-              {vi ? 'Đóng' : 'Close'}
-            </Button>
-            <Button
-              size="sm"
-              disabled={loading || !targetEmail.trim() || fetchingGrants}
-              onClick={handleGrant}
-              className="gap-1.5 text-xs h-8 bg-blue-600 hover:bg-blue-700 text-white"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>{vi ? 'Đang cấp quyền...' : 'Granting...'}</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>{vi ? 'Cấp quyền chỉnh sửa' : 'Grant Permission'}</span>
-                </>
-              )}
-            </Button>
-          </div>
-        </div>
+        )}
 
         {/* Footer info note */}
         <div className="flex items-start gap-2 text-[11px] text-slate-400 dark:text-slate-500 px-1">

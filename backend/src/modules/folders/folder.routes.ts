@@ -186,10 +186,7 @@ folderRouter.get('/:id/download', async (req: AuthRequest, res, next) => {
     }
 
     const folderName = rootMembers[0].name
-    const allUserFolders = await prisma.folder.findMany({
-      where: { userId, deletedAt: null },
-      select: { id: true, name: true, parentId: true }
-    })
+    const allUserFolders = visibleFolders
 
     const folderMap = new Map<string, { id: string; name: string; parentId: string | null }>()
     for (const f of allUserFolders) {
@@ -221,10 +218,10 @@ folderRouter.get('/:id/download', async (req: AuthRequest, res, next) => {
 
     const files = await prisma.file.findMany({
       where: {
-        userId,
         status: 'active',
         folderId: { in: Array.from(targetFolderIds) },
-        connectedAccount: { status: 'connected' }
+        connectedAccount: { status: 'connected' },
+        OR: [{ userId }, { connectedAccount: { isShared: true } }],
       },
       include: { connectedAccount: true }
     })

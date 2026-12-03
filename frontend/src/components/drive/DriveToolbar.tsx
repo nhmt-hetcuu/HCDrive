@@ -12,8 +12,7 @@ import {
   ArrowDown,
   FolderPlus,
   Upload,
-  FolderUp,
-  FileText
+  FolderUp
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { FolderItem } from '@/data/drive-data'
@@ -313,50 +312,6 @@ export function DriveToolbar({
                 <span>{vi ? 'Tải thư mục lên' : 'Folder upload'}</span>
               </button>
             )}
-
-            <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
-
-            <a
-              href="https://docs.google.com/document/create"
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => {
-                setRootMenuOpen(false)
-                setRootMenuCoords(null)
-              }}
-              className="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-[#282a2c] font-medium text-slate-700 dark:text-slate-200 text-left transition cursor-pointer"
-            >
-              <FileText className="h-4 w-4 text-blue-600" />
-              <span>Google Docs</span>
-            </a>
-
-            <a
-              href="https://docs.google.com/spreadsheets/create"
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => {
-                setRootMenuOpen(false)
-                setRootMenuCoords(null)
-              }}
-              className="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-[#282a2c] font-medium text-slate-700 dark:text-slate-200 text-left transition cursor-pointer"
-            >
-              <FileText className="h-4 w-4 text-emerald-600" />
-              <span>Google Sheets</span>
-            </a>
-
-            <a
-              href="https://docs.google.com/presentation/create"
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => {
-                setRootMenuOpen(false)
-                setRootMenuCoords(null)
-              }}
-              className="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-[#282a2c] font-medium text-slate-700 dark:text-slate-200 text-left transition cursor-pointer"
-            >
-              <FileText className="h-4 w-4 text-amber-500" />
-              <span>Google Slides</span>
-            </a>
           </div>
         </>,
         document.body

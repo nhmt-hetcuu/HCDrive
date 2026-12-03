@@ -22,6 +22,7 @@ import { useSnackbar } from '@/context/SnackbarContext'
 import { useDownload } from '@/context/DownloadContext'
 import { StreamProgressBar } from '@/components/StreamProgressBar'
 import { isGoogleFile, isTextEditable, startDriveAction } from '@/lib/drive-actions'
+import { getStoredUser, type AuthUser } from '@/lib/auth'
 import type { FileItem } from '@/data/drive-data'
 import { cn } from '@/lib/utils'
 
@@ -54,8 +55,30 @@ export function GoogleFilePreview({
   const [loading, setLoading] = useState(false)
   const [previewMode, setPreviewMode] = useState<'drive' | 'stream'>('stream')
   const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+  const [user, setUser] = useState<AuthUser | null>(() => getStoredUser())
+  const moreMenuRef = useRef<HTMLDivElement | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const plyrInstanceRef = useRef<{ destroy: () => void } | null>(null)
+
+  useEffect(() => {
+    setUser(getStoredUser())
+    function onUserUpdated(e: Event) {
+      setUser((e as CustomEvent<AuthUser>).detail || getStoredUser())
+    }
+    window.addEventListener('hcdrive:user-updated', onUserUpdated)
+    return () => window.removeEventListener('hcdrive:user-updated', onUserUpdated)
+  }, [open])
+
+  useEffect(() => {
+    if (!moreMenuOpen) return
+    function onPointerDown(e: PointerEvent) {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [moreMenuOpen])
 
   // Current file index in list
   const currentIndex = files.findIndex((f) => f.id === file?.id || (file?.providerFileId && f.providerFileId === file.providerFileId))
@@ -296,19 +319,31 @@ export function GoogleFilePreview({
             </button>
           )}
 
-          {/* Temporary Edit Permission (1h/24h) for Google files */}
+          {/* Auto-detected Google Login Edit (Multi-account without manual login) */}
           {isGoogleFile(file) && (
             <button
               type="button"
               onClick={() => {
                 onClose()
-                startDriveAction({ action: 'temporary_edit', file })
+                startDriveAction({ action: 'auto_edit', file })
               }}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-blue-600/80 hover:bg-blue-600 text-white text-xs font-medium transition cursor-pointer"
-              title={vi ? 'Tự cấp quyền chỉnh sửa Google Drive trong 1h hoặc 24h' : 'Grant temporary Google edit permission (1h/24h)'}
+              title={
+                user?.googleLogin?.isLoggedInWithGoogle
+                  ? (vi
+                      ? `Tự động cấp quyền & sửa bằng ${user.googleLogin.primaryEmail} (không cần đăng nhập tài khoản lưu trữ)`
+                      : `Auto-grant edit access for ${user.googleLogin.primaryEmail}`)
+                  : (vi
+                      ? 'Liên kết tài khoản Google để tự động cấp quyền chỉnh sửa đa tài khoản'
+                      : 'Link Google account for automatic multi-account edit access')
+              }
             >
               <Sparkles className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{vi ? 'Cấp quyền sửa' : 'Grant Edit'}</span>
+              <span className="hidden sm:inline">
+                {user?.googleLogin?.isLoggedInWithGoogle
+                  ? (vi ? 'Mở & Sửa nhanh' : 'Auto Edit')
+                  : (vi ? 'Cấp quyền sửa' : 'Grant Edit')}
+              </span>
             </button>
           )}
 
@@ -351,7 +386,7 @@ export function GoogleFilePreview({
           )}
 
           {/* More options menu */}
-          <div className="relative">
+          <div ref={moreMenuRef} className="relative">
             <button
               type="button"
               onClick={() => setMoreMenuOpen(!moreMenuOpen)}

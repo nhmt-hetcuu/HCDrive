@@ -19,7 +19,6 @@ import {
   Upload,
   FolderPlus,
   FolderUp,
-  FileText,
   CheckCircle,
   ChevronDown,
   FileIcon,
@@ -31,7 +30,6 @@ import { BrandLogo } from '@/components/drive/BrandLogo'
 import { Tooltip } from '@/components/ui/tooltip'
 import { HeaderMenus } from '@/components/drive/HeaderMenus'
 import { NotificationBell } from '@/components/drive/NotificationBell'
-import { startDriveAction } from '@/lib/drive-actions'
 import { UserAccountMenu } from '@/components/drive/UserAccountMenu'
 import { apiFetch, formatBytes, formatAvatarUrl } from '@/lib/api'
 import { useUpload } from '@/context/UploadContext'
@@ -164,54 +162,6 @@ function NewActionButton({ onAction }: { onAction?: (action: 'upload' | 'folder'
           >
             <FolderUp className="h-4 w-4 text-slate-500" />
             <span>{vi ? 'Tải thư mục lên' : 'Folder upload'}</span>
-          </button>
-
-          <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
-
-          {/* Created in an HCDrive storage account (the open folder's, if any), then opened in Google's editor. */}
-          <button
-            type="button"
-            onClick={() => {
-              setOpen(false)
-              startDriveAction({ action: 'new-google-doc', kind: 'document' })
-            }}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-[#282a2c] font-medium text-slate-700 dark:text-slate-200 text-left transition"
-          >
-            <FileText className="h-4 w-4 text-blue-600" />
-            <span>{vi ? 'Google Tài liệu' : 'Google Docs'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setOpen(false)
-              startDriveAction({ action: 'new-google-doc', kind: 'spreadsheet' })
-            }}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-[#282a2c] font-medium text-slate-700 dark:text-slate-200 text-left transition"
-          >
-            <FileText className="h-4 w-4 text-emerald-600" />
-            <span>{vi ? 'Google Trang tính' : 'Google Sheets'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setOpen(false)
-              startDriveAction({ action: 'new-google-doc', kind: 'presentation' })
-            }}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-[#282a2c] font-medium text-slate-700 dark:text-slate-200 text-left transition"
-          >
-            <FileText className="h-4 w-4 text-amber-500" />
-            <span>{vi ? 'Google Trang trình bày' : 'Google Slides'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setOpen(false)
-              startDriveAction({ action: 'new-google-doc', kind: 'form' })
-            }}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-[#282a2c] font-medium text-slate-700 dark:text-slate-200 text-left transition"
-          >
-            <FileText className="h-4 w-4 text-purple-600" />
-            <span>{vi ? 'Google Biểu mẫu' : 'Google Forms'}</span>
           </button>
         </div>
       )}

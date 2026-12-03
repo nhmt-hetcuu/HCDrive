@@ -130,7 +130,7 @@ export function TextEditorModal({ open, file, onClose }: TextEditorModalProps) {
   function handleOpenTemporaryEdit() {
     if (!file) return
     onClose()
-    startDriveAction({ action: 'temporary_edit', file })
+    startDriveAction({ action: 'auto_edit', file })
   }
 
   function handleCopy() {
@@ -191,7 +191,7 @@ export function TextEditorModal({ open, file, onClose }: TextEditorModalProps) {
         {isGoogleDoc && docNotice && (
           <div className="flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/80 p-3 text-xs text-blue-900 dark:border-blue-900/40 dark:bg-blue-950/40 dark:text-blue-200">
             <div className="space-y-0.5 min-w-0">
-              <p className="font-semibold">{vi ? 'Xem trước nội dung Google Docs' : 'Google Docs Preview'}</p>
+              <p className="font-semibold">{vi ? 'Xem trước nội dung từ Google Drive' : 'Google Drive Document Preview'}</p>
               <p className="text-blue-700 dark:text-blue-300 text-[11px] truncate">{docNotice}</p>
             </div>
             <Button
@@ -200,7 +200,7 @@ export function TextEditorModal({ open, file, onClose }: TextEditorModalProps) {
               className="gap-1.5 text-xs h-7 shrink-0 bg-blue-600 hover:bg-blue-700 text-white"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              <span>{vi ? 'Tự cấp quyền chỉnh sửa' : 'Grant Edit'}</span>
+              <span>{vi ? 'Mở & Cấp quyền sửa' : 'Auto Grant & Edit'}</span>
             </Button>
           </div>
         )}

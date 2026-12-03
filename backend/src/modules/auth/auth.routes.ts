@@ -16,7 +16,7 @@ import { clientIp, limiters } from '../../middleware/rate-limit.js'
 import { redisDel } from '../../config/redis.js'
 import { publicCaptchaConfig, verifyCaptcha } from '../../utils/captcha.js'
 import { isRegistrationAllowed } from '../../utils/registration.js'
-import { GOOGLE_LINK_SCOPES, linkGoogleIdentity, parkGoogleLink, resolveGoogleLoginUser, takeGoogleLink } from '../../utils/google-identity.js'
+import { GOOGLE_LINK_SCOPES, getUserGoogleLoginInfo, linkGoogleIdentity, parkGoogleLink, resolveGoogleLoginUser, takeGoogleLink } from '../../utils/google-identity.js'
 import { createOAuthClient, syncGoogleQuota, getRcloneConfig, getCustomConfig } from '../google/google.service.js'
 
 export const authRouter = Router()
@@ -40,13 +40,29 @@ function deviceIdOf(req: AuthRequest) {
   return id && /^[a-f0-9]{32}$/.test(id) ? id : null
 }
 
+async function buildAuthUserPayload(userId: string) {
+  const [user, isAdmin, googleLogin] = await Promise.all([
+    prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { id: true, name: true, email: true, avatarUrl: true, status: true, hasPassword: true, convertUploads: true },
+    }),
+    isAdminUser(userId),
+    getUserGoogleLoginInfo(userId),
+  ])
+  return { ...user, isAdmin, googleLogin }
+}
+
 async function createSession(userId: string, req: AuthRequest) {
   const refreshToken = randomToken()
   const expiresAt = new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000)
   const deviceId = deviceIdOf(req)
   // Signing in again from the same browser replaces its old session, so the session list shows one row per browser.
   if (deviceId) {
-    await prisma.userSession.updateMany({ where: { userId, deviceId, revokedAt: null }, data: { revokedAt: new Date() } })
+    const oldSessions = await prisma.userSession.findMany({ where: { userId, deviceId, revokedAt: null }, select: { id: true } })
+    if (oldSessions.length > 0) {
+      await prisma.userSession.updateMany({ where: { id: { in: oldSessions.map((s) => s.id) } }, data: { revokedAt: new Date() } })
+      await Promise.all(oldSessions.map((s) => redisDel(`auth:session:${s.id}`).catch(() => undefined)))
+    }
   }
   const session = await prisma.userSession.create({
     data: {
@@ -82,11 +98,12 @@ authRouter.post('/register', limiters.register, async (req, res, next) => {
 
     const body = registerSchema.parse(req.body)
     if (!(await verifyCaptcha('register', body.captchaToken, clientIp(req)))) return res.status(400).json({ code: 'CAPTCHA_FAILED', message: 'Xác minh captcha không thành công. Thử lại.' })
-    const existing = await prisma.user.findUnique({ where: { email: body.email } })
+    const normalizedEmail = body.email.trim().toLowerCase()
+    const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } })
     if (existing) return res.status(409).json({ code: 'AUTH_EMAIL_TAKEN', message: 'Email already registered.' })
-    const user = await prisma.user.create({ data: { name: body.name, email: body.email, passwordHash: await hashPassword(body.password) } })
-    const tokens = await createSession(user.id, req)
-    return res.status(201).json({ ...tokens, user: { id: user.id, name: user.name, email: user.email, hasPassword: true } })
+    const user = await prisma.user.create({ data: { name: body.name.trim(), email: normalizedEmail, passwordHash: await hashPassword(body.password) } })
+    const [tokens, payload] = await Promise.all([createSession(user.id, req), buildAuthUserPayload(user.id)])
+    return res.status(201).json({ ...tokens, user: payload })
   } catch (error) {
     return next(error)
   }
@@ -109,8 +126,8 @@ authRouter.post('/login', limiters.loginPerIp, limiters.loginPerAccount, async (
     if (user.status !== 'active') {
       return res.status(403).json({ code: 'ACCOUNT_DISABLED', message: 'Tài khoản của bạn đã bị vô hiệu hoá bởi quản trị viên.' })
     }
-    const tokens = await createSession(user.id, req)
-    return res.json({ ...tokens, user: { id: user.id, name: user.name, email: user.email, hasPassword: user.hasPassword } })
+    const [tokens, payload] = await Promise.all([createSession(user.id, req), buildAuthUserPayload(user.id)])
+    return res.json({ ...tokens, user: payload })
   } catch (error) {
     return next(error)
   }
@@ -251,8 +268,8 @@ authRouter.post('/google/exchange', limiters.refresh, async (req, res, next) => 
     const handoff = await prisma.authHandoff.findFirst({ where: { tokenHash: hashToken(body.token), usedAt: null, expiresAt: { gt: new Date() } }, include: { user: true } })
     if (!handoff) return res.status(401).json({ code: 'AUTH_GOOGLE_HANDOFF_INVALID', message: 'Google login session expired.' })
     await prisma.authHandoff.update({ where: { id: handoff.id }, data: { usedAt: new Date() } })
-    const tokens = await createSession(handoff.userId, req)
-    return res.json({ ...tokens, user: { id: handoff.user.id, name: handoff.user.name, email: handoff.user.email } })
+    const [tokens, payload] = await Promise.all([createSession(handoff.userId, req), buildAuthUserPayload(handoff.userId)])
+    return res.json({ ...tokens, user: payload })
   } catch (error) {
     return next(error)
   }
@@ -336,11 +353,18 @@ authRouter.post('/sessions/revoke-others', requireAuth, async (req: AuthRequest,
   }
 })
 
-function revokeOtherSessions(userId: string, currentSessionId: string) {
-  return prisma.userSession.updateMany({
+async function revokeOtherSessions(userId: string, currentSessionId: string) {
+  const others = await prisma.userSession.findMany({
     where: { userId, revokedAt: null, id: { not: currentSessionId } },
+    select: { id: true },
+  })
+  if (others.length === 0) return { count: 0 }
+  const result = await prisma.userSession.updateMany({
+    where: { id: { in: others.map((s) => s.id) } },
     data: { revokedAt: new Date() },
   })
+  await Promise.all(others.map((s) => redisDel(`auth:session:${s.id}`).catch(() => undefined)))
+  return result
 }
 
 // Google accounts that can sign in to this user. One whose Gmail is the HCDrive email signs in by
@@ -376,7 +400,8 @@ authRouter.post('/google/link/confirm', requireAuth, async (req: AuthRequest, re
     if (result === 'linked_other') return res.status(409).json({ code: 'GOOGLE_LINKED_OTHER', message: `Tài khoản Google ${profile.email} đã liên kết với một tài khoản HCDrive khác.` })
     if (result === 'email_taken') return res.status(409).json({ code: 'GOOGLE_EMAIL_TAKEN', message: `${profile.email} là email của một tài khoản HCDrive khác, không thể liên kết.` })
     await createAuditLog(req.user!.id, 'GOOGLE_LOGIN_LINK', 'user', req.user!.id, { email: profile.email })
-    return res.json({ status: 'ok', email: profile.email })
+    const user = await buildAuthUserPayload(req.user!.id)
+    return res.json({ status: 'ok', email: profile.email, user })
   } catch (error) {
     return next(error)
   }
@@ -395,7 +420,8 @@ authRouter.delete('/identities/:id', requireAuth, async (req: AuthRequest, res, 
     }
     await prisma.userIdentity.delete({ where: { id: identity.id } })
     await createAuditLog(req.user!.id, 'GOOGLE_LOGIN_UNLINK', 'user', req.user!.id, { email: identity.email })
-    return res.json({ status: 'ok' })
+    const updatedUser = await buildAuthUserPayload(req.user!.id)
+    return res.json({ status: 'ok', user: updatedUser })
   } catch (error) {
     return next(error)
   }
@@ -403,9 +429,8 @@ authRouter.delete('/identities/:id', requireAuth, async (req: AuthRequest, res, 
 
 authRouter.get('/me', requireAuth, async (req: AuthRequest, res, next) => {
   try {
-    const user = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id }, select: { id: true, name: true, email: true, avatarUrl: true, status: true, hasPassword: true, convertUploads: true } })
-    const isAdmin = await isAdminUser(user.id)
-    return res.json({ user: { ...user, isAdmin } })
+    const user = await buildAuthUserPayload(req.user!.id)
+    return res.json({ user })
   } catch (error) {
     return next(error)
   }
@@ -486,8 +511,8 @@ authRouter.patch('/me', requireAuth, limiters.passwordCheck, async (req: AuthReq
     // A new password signs out every other browser, so someone who knew the old one loses access.
     if (passwordHash) await revokeOtherSessions(user.id, req.user!.sessionId)
 
-    const isAdmin = await isAdminUser(updated.id)
-    return res.json({ user: { ...updated, isAdmin } })
+    const updatedPayload = await buildAuthUserPayload(updated.id)
+    return res.json({ user: updatedPayload })
   } catch (error) {
     return next(error)
   }
@@ -568,13 +593,12 @@ authRouter.post('/avatar', requireAuth, (req: AuthRequest, res, next) => {
       writeStream.on('finish', async () => {
         try {
           const avatarUrl = `/auth/avatar/${cleanUserId}?t=${Date.now()}`
-          const updated = await prisma.user.update({
+          await prisma.user.update({
             where: { id: req.user!.id },
             data: { avatarUrl },
-            select: { id: true, name: true, email: true, avatarUrl: true, status: true },
           })
-          const isAdmin = await isAdminUser(updated.id)
-          return res.json({ status: 'ok', avatarUrl, user: { ...updated, isAdmin } })
+          const userPayload = await buildAuthUserPayload(req.user!.id)
+          return res.json({ status: 'ok', avatarUrl, user: userPayload })
         } catch (err) {
           next(err)
         }
@@ -612,13 +636,12 @@ authRouter.delete('/avatar', requireAuth, async (req: AuthRequest, res, next) =>
         try { fs.unlinkSync(filePath) } catch {}
       }
     }
-    const updated = await prisma.user.update({
+    await prisma.user.update({
       where: { id: req.user!.id },
       data: { avatarUrl: null },
-      select: { id: true, name: true, email: true, avatarUrl: true, status: true },
     })
-    const isAdmin = await isAdminUser(updated.id)
-    return res.json({ status: 'ok', user: { ...updated, isAdmin } })
+    const userPayload = await buildAuthUserPayload(req.user!.id)
+    return res.json({ status: 'ok', user: userPayload })
   } catch (error) {
     return next(error)
   }
