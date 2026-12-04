@@ -146,13 +146,15 @@ systemRouter.get('/google-config', async (req, res, next) => {
   }
 })
 
+const googleConfigSchema = z.object({
+  clientId: z.string().trim().min(1, 'Client ID is required.').max(512),
+  clientSecret: z.string().trim().max(512).optional(),
+  redirectUri: z.string().trim().url('Redirect URI must be a valid URL.').max(1024).optional().or(z.literal('')),
+})
+
 systemRouter.post('/google-config', async (req, res, next) => {
   try {
-    const { clientId, clientSecret, redirectUri } = req.body
-
-    if (!clientId) {
-      return res.status(400).json({ code: 'BAD_REQUEST', message: 'Client ID is required.' })
-    }
+    const { clientId, clientSecret, redirectUri } = googleConfigSchema.parse(req.body ?? {})
 
     const defaultRedirect = `${req.protocol}://${req.get('host')}/connected-accounts/google/callback`
     const finalRedirectUri = redirectUri || defaultRedirect
@@ -226,6 +228,17 @@ systemRouter.get('/backup', async (req, res, next) => {
     res.setHeader('Content-Disposition', 'attachment; filename=hcdrive-backup.db')
     res.setHeader('Content-Type', 'application/octet-stream')
     const fileStream = fs.createReadStream(dbPath)
+    req.on('close', () => {
+      if (!fileStream.destroyed) fileStream.destroy()
+    })
+    fileStream.on('error', (err) => {
+      console.error('Backup read error:', err)
+      if (!res.headersSent) {
+        res.status(500).json({ code: 'BACKUP_FAILED', message: 'Failed to read database backup.' })
+      } else if (!res.destroyed) {
+        res.destroy(err)
+      }
+    })
     fileStream.pipe(res)
   } catch (error) {
     return next(error)
@@ -306,11 +319,13 @@ systemRouter.post('/restore', (req, res, next) => {
           try { fs.unlinkSync(tempDbPath) } catch {}
         }
         console.error('Write error on temp DB:', err)
-        return res.status(500).json({
-          code: 'WRITE_ERROR',
-          message: 'Failed to write temporary database file.',
-          error: err.message
-        })
+        if (!res.headersSent) {
+          return res.status(500).json({
+            code: 'WRITE_ERROR',
+            message: 'Failed to write temporary database file.',
+            error: err.message
+          })
+        }
       })
     })
 
@@ -591,17 +606,26 @@ systemRouter.patch('/users/:id', async (req: AuthRequest, res, next) => {
     })
 
     if (body.status === 'disabled') {
-      const sessions = await prisma.userSession.findMany({
-        where: { userId: targetId, revokedAt: null },
-        select: { id: true },
-      })
+      const [sessions, apiKeys] = await Promise.all([
+        prisma.userSession.findMany({
+          where: { userId: targetId, revokedAt: null },
+          select: { id: true },
+        }),
+        prisma.apiKey.findMany({
+          where: { userId: targetId, revokedAt: null },
+          select: { keyHash: true },
+        }),
+      ])
       if (sessions.length > 0) {
         await prisma.userSession.updateMany({
           where: { id: { in: sessions.map((s) => s.id) } },
           data: { revokedAt: new Date() },
         })
-        await Promise.all(sessions.map((s) => redisDel(`auth:session:${s.id}`).catch(() => undefined)))
       }
+      await Promise.all([
+        ...sessions.map((s) => redisDel(`auth:session:${s.id}`).catch(() => undefined)),
+        ...apiKeys.map((k) => redisDel(`auth:apikey:${k.keyHash}`).catch(() => undefined)),
+      ])
     }
 
     return res.json({ status: 'ok', user: updated })

@@ -20,8 +20,8 @@ export function requireApiKey(scope?: string) {
       if (!rawKey) return res.status(401).json({ code: 'API_KEY_REQUIRED', message: 'API key or Bearer token required.' })
 
       if (rawKey.startsWith('9d_')) {
-        const apiKey = await prisma.apiKey.findUnique({ where: { keyHash: hashToken(rawKey) } })
-        if (!apiKey || apiKey.status !== 'active' || apiKey.revokedAt || (apiKey.expiresAt && apiKey.expiresAt <= new Date())) {
+        const apiKey = await prisma.apiKey.findUnique({ where: { keyHash: hashToken(rawKey) }, include: { user: { select: { status: true } } } })
+        if (!apiKey || apiKey.user.status !== 'active' || apiKey.status !== 'active' || apiKey.revokedAt || (apiKey.expiresAt && apiKey.expiresAt <= new Date())) {
           return res.status(401).json({ code: 'API_KEY_INVALID', message: 'Invalid or expired API key.' })
         }
         const scopes = normalizeScopes(apiKey.scopes)
@@ -37,8 +37,8 @@ export function requireApiKey(scope?: string) {
       // Allow JWT session fallback
       try {
         const payload = verifyAccessToken(rawKey)
-        const session = await prisma.userSession.findUnique({ where: { id: payload.sid } })
-        if (session && !session.revokedAt && session.expiresAt >= new Date()) {
+        const session = await prisma.userSession.findUnique({ where: { id: payload.sid }, include: { user: { select: { status: true } } } })
+        if (session && session.userId === payload.sub && session.user.status === 'active' && !session.revokedAt && session.expiresAt >= new Date()) {
           req.user = { id: payload.sub, sessionId: payload.sid }
           req.apiKey = { id: 'jwt-session', scopes: scope ? [scope] : [] }
           return next()

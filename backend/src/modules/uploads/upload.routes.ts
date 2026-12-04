@@ -275,7 +275,7 @@ export async function handleUpload(req: AuthRequest, res: ExpressResponse, next:
           let actualSize = meta.sizeBytes
 
           if (account.provider === 's3') {
-            const config = await getS3ConfigForAccount(account.id, req.user!.id)
+            const config = await getS3ConfigForAccount(account.id)
             const provisionalFile = await prisma.file.create({
               data: { userId: req.user!.id, connectedAccountId: account.id, folderId, provider: 's3', providerFileId: 'pending', name: fileName, mimeType: meta.mimeType, sizeBytes: meta.sizeBytes, status: 'uploading' },
             })

@@ -40,26 +40,27 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
     if (rawKey.startsWith('9d_')) {
       const keyHash = hashToken(rawKey)
       const cacheKey = `auth:apikey:${keyHash}`
-      type CachedApiKey = { id: string; userId: string; status: string; revokedAt: string | null; expiresAt: string | null; scopes: string[] }
+      type CachedApiKey = { id: string; userId: string; userStatus: string; status: string; revokedAt: string | null; expiresAt: string | null; scopes: string[] }
 
       let apiKey = await redisGet<CachedApiKey>(cacheKey)
       if (!apiKey) {
-        const dbApiKey = await prisma.apiKey.findUnique({ where: { keyHash } })
+        const dbApiKey = await prisma.apiKey.findUnique({ where: { keyHash }, include: { user: { select: { status: true } } } })
         if (!dbApiKey) return res.status(401).json({ code: 'API_KEY_INVALID', message: 'Invalid or expired API key.' })
         apiKey = {
           id: dbApiKey.id,
           userId: dbApiKey.userId,
+          userStatus: dbApiKey.user.status,
           status: dbApiKey.status,
           revokedAt: dbApiKey.revokedAt ? dbApiKey.revokedAt.toISOString() : null,
           expiresAt: dbApiKey.expiresAt ? dbApiKey.expiresAt.toISOString() : null,
           scopes: Array.isArray(dbApiKey.scopes) ? dbApiKey.scopes.filter((s): s is string => typeof s === 'string') : [],
         }
-        if (apiKey.status === 'active' && !apiKey.revokedAt && (!apiKey.expiresAt || new Date(apiKey.expiresAt) > new Date())) {
+        if (apiKey.userStatus === 'active' && apiKey.status === 'active' && !apiKey.revokedAt && (!apiKey.expiresAt || new Date(apiKey.expiresAt) > new Date())) {
           await redisSet(cacheKey, apiKey, 60)
         }
       }
 
-      if (apiKey.status !== 'active' || apiKey.revokedAt || (apiKey.expiresAt && new Date(apiKey.expiresAt) <= new Date())) {
+      if (apiKey.userStatus !== 'active' || apiKey.status !== 'active' || apiKey.revokedAt || (apiKey.expiresAt && new Date(apiKey.expiresAt) <= new Date())) {
         return res.status(401).json({ code: 'API_KEY_INVALID', message: 'Invalid or expired API key.' })
       }
       req.user = { id: apiKey.userId, sessionId: `api-key:${apiKey.id}` }
@@ -71,24 +72,25 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
     // Otherwise treat as JWT Access Token with high-speed Redis session caching
     const payload = verifyAccessToken(rawKey)
     const sessionCacheKey = `auth:session:${payload.sid}`
-    type CachedSession = { id: string; userId: string; revokedAt: string | null; expiresAt: string }
+    type CachedSession = { id: string; userId: string; userStatus: string; revokedAt: string | null; expiresAt: string }
 
     let session = await redisGet<CachedSession>(sessionCacheKey)
     if (!session) {
-      const dbSession = await prisma.userSession.findUnique({ where: { id: payload.sid } })
+      const dbSession = await prisma.userSession.findUnique({ where: { id: payload.sid }, include: { user: { select: { status: true } } } })
       if (!dbSession) return res.status(401).json({ code: 'AUTH_SESSION_EXPIRED', message: 'Session expired.' })
       session = {
         id: dbSession.id,
         userId: dbSession.userId,
+        userStatus: dbSession.user.status,
         revokedAt: dbSession.revokedAt ? dbSession.revokedAt.toISOString() : null,
         expiresAt: dbSession.expiresAt.toISOString(),
       }
-      if (!session.revokedAt && new Date(session.expiresAt) > new Date()) {
+      if (session.userStatus === 'active' && !session.revokedAt && new Date(session.expiresAt) > new Date()) {
         await redisSet(sessionCacheKey, session, 60)
       }
     }
 
-    if (session.revokedAt || new Date(session.expiresAt) < new Date()) {
+    if (session.userId !== payload.sub || session.userStatus !== 'active' || session.revokedAt || new Date(session.expiresAt) < new Date()) {
       return res.status(401).json({ code: 'AUTH_SESSION_EXPIRED', message: 'Session expired.' })
     }
     req.user = { id: payload.sub, sessionId: payload.sid }
@@ -104,8 +106,8 @@ export async function optionalAuth(req: AuthRequest, _res: Response, next: NextF
     if (!rawKey) return next()
 
     if (rawKey.startsWith('9d_')) {
-      const apiKey = await prisma.apiKey.findUnique({ where: { keyHash: hashToken(rawKey) } })
-      if (apiKey && apiKey.status === 'active' && !apiKey.revokedAt && (!apiKey.expiresAt || apiKey.expiresAt > new Date())) {
+      const apiKey = await prisma.apiKey.findUnique({ where: { keyHash: hashToken(rawKey) }, include: { user: { select: { status: true } } } })
+      if (apiKey && apiKey.user.status === 'active' && apiKey.status === 'active' && !apiKey.revokedAt && (!apiKey.expiresAt || apiKey.expiresAt > new Date())) {
         req.user = { id: apiKey.userId, sessionId: `api-key:${apiKey.id}` }
         const scopes = Array.isArray(apiKey.scopes) ? apiKey.scopes.filter((s): s is string => typeof s === 'string') : []
         req.apiKey = { id: apiKey.id, scopes }
@@ -114,8 +116,8 @@ export async function optionalAuth(req: AuthRequest, _res: Response, next: NextF
     }
 
     const payload = verifyAccessToken(rawKey)
-    const session = await prisma.userSession.findUnique({ where: { id: payload.sid } })
-    if (session && !session.revokedAt && session.expiresAt >= new Date()) {
+    const session = await prisma.userSession.findUnique({ where: { id: payload.sid }, include: { user: { select: { status: true } } } })
+    if (session && session.userId === payload.sub && session.user.status === 'active' && !session.revokedAt && session.expiresAt >= new Date()) {
       req.user = { id: payload.sub, sessionId: payload.sid }
     }
   } catch {

@@ -315,7 +315,7 @@ export function mountDriveFeatureRoutes(router: Router, resolveFile: FileResolve
   }))
 
   router.delete('/:id/comments/:commentId', handle(async (req, res) => {
-    const file = await googleFile(req)
+    const file = await googleFile(req, { write: true })
     const drive = await driveFor(file.connectedAccount)
     await drive.comments.delete({ fileId: file.providerFileId, commentId: String(req.params.commentId) })
     res.json({ status: 'ok' })

@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { prisma } from '../../config/prisma.js'
 import { requireAuth, type AuthRequest } from '../../middleware/auth.middleware.js'
+import { getUserGoogleLoginInfo } from '../../utils/google-identity.js'
 
 export const inviteRouter = Router()
 inviteRouter.use(requireAuth)
@@ -48,10 +49,14 @@ function serializeInvite(invite: InviteRecord, target: TargetRecord | null, user
 
 inviteRouter.get('/', async (req: AuthRequest, res, next) => {
   try {
-    const me = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id }, select: { email: true } })
+    const [me, googleLogin] = await Promise.all([
+      prisma.user.findUniqueOrThrow({ where: { id: req.user!.id }, select: { email: true } }),
+      getUserGoogleLoginInfo(req.user!.id),
+    ])
+    const myEmails = Array.from(new Set([me.email.trim().toLowerCase(), ...googleLogin.emails]))
     const [sent, received] = await Promise.all([
       prisma.workspaceInvite.findMany({ where: { inviterId: req.user!.id, revokedAt: null, targetId: { not: '' } }, orderBy: { createdAt: 'desc' } }),
-      prisma.workspaceInvite.findMany({ where: { inviteeEmail: me.email, revokedAt: null, targetId: { not: '' } }, orderBy: { createdAt: 'desc' } }),
+      prisma.workspaceInvite.findMany({ where: { inviteeEmail: { in: myEmails }, revokedAt: null, targetId: { not: '' } }, orderBy: { createdAt: 'desc' } }),
     ])
     const allInvites = [...sent, ...received]
     const emails = [...new Set(sent.map((invite) => invite.inviteeEmail))]

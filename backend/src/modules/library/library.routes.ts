@@ -81,7 +81,14 @@ async function findAccountFor(userId: string, fileId: string, resourceKey: strin
 async function accountForLink(link: SavedLink): Promise<ConnectedAccount | null> {
   if (link.connectedAccountId) {
     const account = await prisma.connectedAccount.findFirst({ where: { id: link.connectedAccountId, provider: 'google_drive', status: 'connected' } })
-    if (account) return account
+    if (account) {
+      if (account.userId === link.userId || account.isShared) return account
+      const activeOriginShare = await prisma.savedLink.findFirst({
+        where: { driveFileId: link.driveFileId, connectedAccountId: account.id, shareTokenHash: { not: null } },
+        select: { id: true },
+      })
+      if (activeOriginShare) return account
+    }
   }
   const found = await findAccountFor(link.userId, link.driveFileId, link.resourceKey)
   if (!found) return null
@@ -216,11 +223,11 @@ libraryRouter.get('/stream/:token', async (req, res, next) => {
     const rk = typeof req.query.rk === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(req.query.rk) ? req.query.rk : null
     const resourceKey = fileId === link.driveFileId ? link.resourceKey : rk
     const range = typeof req.headers.range === 'string' ? req.headers.range : undefined
-    const downloadQuery = typeof req.query.download === 'string' && req.query.download.trim() ? req.query.download.trim() : null
-    const effectiveFileName = downloadQuery || downloadName || 'file'
-    const isAttachment = Boolean(downloadQuery || downloadName)
+    const effectiveFileName = downloadName || 'file'
+    const isAttachment = Boolean(downloadName)
+    let isBypassUsed = false
 
-    // Stream from 30-minute server cache or download to cache and stream with full Range support
+    // Stream from server cache or download to cache and stream with full Range support
     const cachedSuccess = await streamCachedOrFetch(
       fileId,
       effectiveFileName,
@@ -256,6 +263,7 @@ libraryRouter.get('/stream/:token', async (req, res, next) => {
           const bypass = await attemptGoogleBypassStream(account, fileId, resourceKey, rangeForFetch, 'video/mp4')
           if (bypass && (bypass.status === 200 || bypass.status === 206)) {
             response = bypass
+            isBypassUsed = true
           } else {
             if (response) {
               const text = await response.text().catch(() => '')
@@ -280,12 +288,13 @@ libraryRouter.get('/stream/:token', async (req, res, next) => {
           sizeBytes,
           contentRange: response.headers.get('content-range') || undefined,
           status: response.status,
+          isPermanent: isBypassUsed,
         }
       },
       {
         disposition: isAttachment ? 'attachment' : 'inline',
         fileName: effectiveFileName,
-        isPermanent: true, // Lưu vĩnh viễn video/bài học vào disk để lần sau không cần chạy Selenium nữa
+        isPermanent: false,
       }
     )
 
@@ -1120,8 +1129,10 @@ async function copyFolderTree(
   resourceKey: string | null,
   targetParentId: string,
   job: CopyJob,
-  linkId?: string
+  linkId?: string,
+  depth = 0
 ) {
+  if (depth > 20) return
   const children: drive_v3.Schema$File[] = []
   let pageToken: string | undefined
   do {
@@ -1242,7 +1253,7 @@ async function copyFolderTree(
     if (linkId) {
       saveCopyJob(linkId, job).catch(() => undefined)
     }
-    await copyFolderTree(sourceAccount, sourceDrive, targetAccount, targetDrive, id, key, created.data.id!, job, linkId)
+    await copyFolderTree(sourceAccount, sourceDrive, targetAccount, targetDrive, id, key, created.data.id!, job, linkId, depth + 1)
   }
 }
 
@@ -1357,15 +1368,21 @@ libraryRouter.post('/:id/save-to-drive', loadOwnedLink, async (req: OwnedRequest
     const sourceAccount = await accountForLink(link)
     if (!sourceAccount) return noAccess(res)
 
-    let targetAccount = sourceAccount
-    if (body.targetAccountId && body.targetAccountId !== sourceAccount.id) {
-      const chosen = await prisma.connectedAccount.findFirst({
-        where: { id: body.targetAccountId, userId: req.user!.id, provider: 'google_drive', status: 'connected' }
+    let targetAccount: ConnectedAccount | null = null
+    if (body.targetAccountId) {
+      targetAccount = await prisma.connectedAccount.findFirst({
+        where: { id: body.targetAccountId, userId: req.user!.id, provider: 'google_drive', status: 'connected' },
       })
-      if (!chosen) {
+      if (!targetAccount) {
         return res.status(400).json({ code: 'ACCOUNT_NOT_FOUND', message: 'Tài khoản Google đích không tồn tại hoặc chưa kết nối.' })
       }
-      targetAccount = chosen
+    } else if (sourceAccount.userId === req.user!.id) {
+      targetAccount = sourceAccount
+    } else {
+      targetAccount = (await ownGoogleAccounts(req.user!.id))[0] ?? null
+      if (!targetAccount) {
+        return res.status(400).json({ code: 'NO_TARGET_ACCOUNT', message: 'Bạn cần kết nối tài khoản Google Drive của riêng mình để lưu bản sao khoá học.' })
+      }
     }
 
     const job: CopyJob = {

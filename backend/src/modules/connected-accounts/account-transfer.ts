@@ -226,12 +226,13 @@ async function importS3(userId: string, entry: S3Entry) {
     create: { ...accountData, userId, provider: 's3', providerAccountId },
     update: accountData,
   })
+  const safePrefix = entry.prefix ? entry.prefix.replace(/\.\./g, '').replace(/^\/+|\/+$/g, '') : undefined
   const s3Data = {
     name: entry.name,
     bucket: entry.bucket,
     region: entry.region,
     endpoint,
-    ...(entry.prefix ? { prefix: entry.prefix } : {}),
+    ...(safePrefix ? { prefix: safePrefix } : {}),
     accessKeyIdEncrypted: encryptText(entry.accessKeyId),
     secretAccessKeyEncrypted: encryptText(entry.secretAccessKey),
     forcePathStyle: entry.forcePathStyle ?? Boolean(endpoint),

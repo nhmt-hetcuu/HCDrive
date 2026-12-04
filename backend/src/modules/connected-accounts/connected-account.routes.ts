@@ -890,9 +890,13 @@ connectedAccountRouter.delete('/:id/drive-item/:fileId', requireAuth, async (req
     const accountId = String(req.params.id)
     const fileId = String(req.params.fileId)
     const permanent = req.query.permanent === 'true'
+    const isAdmin = await isAdminUser(req.user!.id)
     const account = await prisma.connectedAccount.findFirstOrThrow({
       where: { id: accountId, status: 'connected', OR: [{ userId: req.user!.id }, { isShared: true }] },
     })
+    if (account.userId !== req.user!.id && !isAdmin) {
+      return res.status(403).json({ code: 'FORBIDDEN', message: 'Chỉ chủ sở hữu tài khoản hoặc Quản trị viên mới được xoá trực tiếp mục trên Google Drive.' })
+    }
 
     if (account.provider === 'google_drive') {
       await deleteGoogleDriveItem(account, fileId, permanent)

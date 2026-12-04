@@ -31,72 +31,77 @@
   <a href="#xử-lý-sự-cố">Xử lý sự cố</a>
 </p>
 
+<p align="center">
+  <img src="docs/screenshots/all-files.png" alt="HCDrive — Drive của tôi" width="100%" />
+</p>
+
 ---
 
 ## Giới thiệu
 
 Mỗi tài khoản Google miễn phí có 15 GB. Khi dùng nhiều tài khoản, dữ liệu bị chia nhỏ: tài khoản này đầy trong khi tài khoản khác còn trống, và phải đăng nhập qua lại để tìm tệp.
 
-**HCDrive** (trước đây là 9Drive) giải quyết việc đó bằng một máy chủ bạn tự chạy:
+**HCDrive** (trước đây là 9Drive) gộp không giới hạn tài khoản **Google Drive** và **S3** (Cloudflare R2, AWS S3, MinIO, Wasabi, Backblaze B2…) vào một giao diện Material You duy nhất:
 
-- **Một ổ đĩa cho mọi tài khoản.** Các tài khoản Google Drive và bucket S3 hiện chung trong "Drive của tôi"; thư mục cùng tên ở nhiều tài khoản được gộp thành một.
-- **Không lưu tệp trên máy chủ.** Tải lên và tải xuống đi thẳng giữa trình duyệt và Google Drive / S3; máy chủ chỉ giữ thông tin tệp (tên, vị trí, kích thước).
-- **Tự chọn chỗ lưu.** Tệp mới được đưa vào tài khoản còn nhiều chỗ nhất, lần lượt từng tài khoản, hoặc theo thứ tự ưu tiên bạn đặt.
-- **Giao diện quen thuộc.** Thiết kế theo phong cách Material You, có chế độ sáng / tối, tiếng Việt và tiếng Anh, cài được như ứng dụng (PWA).
+- **Một ổ đĩa cho mọi tài khoản:** Thư mục cùng tên ở nhiều tài khoản được gộp thành một; hỗ trợ chế độ sáng / tối, tiếng Việt / tiếng Anh và cài đặt PWA.
+- **Không lưu tệp trên máy chủ:** Tải lên và tải xuống đi thẳng giữa trình duyệt và nhà cung cấp (Zero Local Disk Buffering).
+- **Tự chọn chỗ lưu:** Phân bổ tệp mới theo dung lượng trống nhiều nhất, xoay vòng hoặc thứ tự ưu tiên.
 
 ## Tính năng
 
-### Lưu trữ
+### Trang chủ & Quản lý tệp hợp nhất
 
-| | |
-|---|---|
-| **Nhiều nguồn lưu trữ** | Không giới hạn số tài khoản Google Drive; mọi dịch vụ tương thích S3 (Cloudflare R2, AWS S3, MinIO, Wasabi, Backblaze B2…). |
-| **Theo dõi dung lượng** | Tổng dung lượng toàn hệ thống và chi tiết từng tài khoản, đồng bộ định kỳ. |
-| **Phân bổ tải lên** | Ba chế độ: nhiều chỗ trống nhất, xoay vòng, theo thứ tự ưu tiên. Tài khoản hết chỗ hoặc đang bị Google giới hạn request được bỏ qua. |
-| **Đồng bộ với Google Drive** | Dùng Changes API: chỉ hỏi Google những gì đã đổi, giảm số request và tránh lỗi "Quota exceeded". |
-| **Chuyển tài khoản** | Xuất / nhập token tài khoản lưu trữ dưới dạng JSON để chuyển sang máy chủ khác. |
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="HCDrive — Trang chủ đề xuất" width="100%" />
+</p>
 
-### Tệp và thư mục
+- Tải lên tệp hoặc cả thư mục (giữ nguyên cấu trúc cây), hỗ trợ tải lên tiếp tục khi mạng chập chờn.
+- **Sao chép sang Drive khác (Cross-Account Copy):** Sao chép trực tiếp tệp hoặc cả thư mục giữa các tài khoản Google Drive qua RAM stream, không cần tải về máy.
+- Tải xuống thư mục hoặc nhiều tệp thành một file ZIP nén trực tiếp theo luồng; xem trước ảnh, video, âm thanh, PDF, văn bản và tệp Office ngay trên trình duyệt.
+- Chọn nhiều tệp (Shift / Ctrl + nhấp), thao tác hàng loạt, tìm kiếm full-text Google Drive, lọc theo loại, tài khoản, ngày sửa, dung lượng.
 
-- Tải lên tệp và cả thư mục (giữ nguyên cây thư mục con), tải lên tiếp tục được khi mạng chập chờn.
-- **Sao chép sang Drive khác (Cross-Account Copy)**: Sao chép trực tiếp tệp hoặc cả thư mục từ tài khoản Google Drive này sang tài khoản Google Drive khác đã kết nối trong HCDrive qua menu ngữ cảnh chuột phải; truyền dữ liệu stream trực tiếp qua RAM (Zero Local Disk Buffering), không cần tải về máy tính rồi tải lên lại.
-- Tải xuống thư mục hoặc nhiều tệp thành một file ZIP, nén trực tiếp trong lúc truyền.
-- Chọn nhiều tệp (Shift / Ctrl + nhấp), thao tác hàng loạt: di chuyển, gắn dấu sao, xoá, khôi phục, tải ZIP.
-- Xem trước ảnh, video, âm thanh, PDF, văn bản và tệp Office ngay trong trình duyệt.
-- Tìm kiếm theo tên và theo nội dung tệp (full-text của Google Drive), lọc theo loại, tài khoản, ngày sửa, dung lượng.
-- Thùng rác, gắn dấu sao, tệp gần đây.
+### Bộ nhớ & Phân bổ tải lên
 
-### Tính năng của Google Drive
+<p align="center">
+  <img src="docs/screenshots/storage.png" alt="HCDrive — Quản lý bộ nhớ và phân bổ tải lên" width="100%" />
+</p>
 
-Tạo Google Docs / Sheets / Slides / Forms, xuất sang nhiều định dạng, tạo bản sao, lối tắt, bình luận, quản lý phiên bản, khoá tệp, chuyển quyền sở hữu, đặt hạn truy cập, chặn tải xuống, dọn thùng rác Google, tự chuyển tệp Office thành Google Docs khi tải lên.
+- Theo dõi tổng dung lượng hợp nhất và chi tiết từng tài khoản Google Drive / bucket S3 theo thời gian thực.
+- **3 chế độ phân bổ tải lên:** Nhiều chỗ trống nhất, xoay vòng, theo thứ tự ưu tiên; tự bỏ qua tài khoản hết chỗ hoặc đang bị Google giới hạn request.
+- Đồng bộ nhanh bằng **Google Changes API** và hỗ trợ xuất / nhập token tài khoản JSON khi chuyển máy chủ.
 
-### Chia sẻ
+### Tích hợp Google Drive & Chia sẻ
 
-- Link chia sẻ công khai (có thể đặt hạn) kèm trang xem trước và chế độ nhúng.
-- Chia sẻ trực tiếp với email qua quyền của Google Drive.
-- Mời người dùng khác trong HCDrive xem hoặc chỉnh sửa.
+- **Cấp quyền sửa nhanh đa tài khoản:** Tự nhận diện người dùng đã đăng nhập Google (hoặc email Google liên kết) để cấp quyền chỉnh sửa tệp cho đúng Gmail trên bất kỳ tài khoản Drive nào đã kết nối chỉ với một lần nhấp.
+- Tạo bản sao, lối tắt, quản lý bình luận, phiên bản tệp, khoá tệp, chuyển quyền sở hữu, đặt hạn truy cập, chặn tải xuống và dọn thùng rác Google.
+- Link chia sẻ công khai (có thể đặt hạn, chế độ xem trước & nhúng), chia sẻ trực tiếp qua quyền Google Drive, hoặc mời người dùng nội bộ HCDrive.
 
 ### Quản lý Share (Khóa học & Thư mục chia sẻ)
 
-Mục **Quản lý Share** (trước đây là Khóa học) quản lý các link Google Drive người khác chia sẻ cho email của bạn (khóa học đã mua, thư mục bài giảng, tài liệu dự án) hoặc chia sẻ qua link nội bộ / công khai:
+<p align="center">
+  <img src="docs/screenshots/library.png" alt="HCDrive — Quản lý Share" width="100%" />
+</p>
 
-- **Hai chế độ hiển thị linh hoạt (Dual-Mode)**: Tùy chọn tick checkbox *"Đây là khóa học"*:
-  - *Nếu là khóa học*: Giao diện học tập tối ưu với trình phát đa phương tiện (Plyr player) liên tục, playlist danh sách bài, đánh dấu tích bài đã học, thanh phần trăm tiến độ và tự động chuyển bài tiếp theo.
-  - *Nếu không phải khóa học*: Giao diện trình duyệt thư mục Google Drive chuẩn mực với đường dẫn Breadcrumb nhiều cấp, chuyển đổi chế độ xem Lưới / Danh sách, popup modal xem trước trực tiếp tài liệu/video/ảnh, tải từng tệp hoặc nén tải ZIP cả thư mục.
-- **Lưu vào Drive đa tài khoản (Save to Drive)**: Người dùng có thể chọn bất kỳ tài khoản Google Drive nào đã kết nối trong HCDrive để lưu toàn bộ khóa học hoặc thư mục chia sẻ về Drive đó (không phụ thuộc vào email liên kết, truyền dữ liệu stream trực tiếp không tốn ổ cứng máy chủ).
-- **Xem thông tin chi tiết**: Xem nhanh email người chia sẻ, tài khoản Google Drive đang liên kết và cấu hình quyền tải xuống.
-- **Tự động bypass hạn chế tải xuống từ Google Drive**: Khi bài học hoặc tài liệu bị Google Drive chặn tải xuống hoặc chặn sao chép (`canDownload: false` / `canCopy: false`), HCDrive tự động kích hoạt cơ chế bypass trích xuất stream trực tiếp để người dùng vẫn xem và tải bài mượt mà.
-- **Kiểm soát quyền tải xuống khi chia sẻ**: Chủ liên kết có thể bật hoặc tắt quyền tải xuống (`allowDownload: true / false`) khi tạo link chia sẻ nội bộ/công khai (`/library/s/:token`) — cho phép người nhận chỉ xem trực tuyến hoặc được phép tải về tùy ý.
+- **Hai chế độ hiển thị (Dual-Mode):** Chế độ *Khóa học* tích hợp trình phát Plyr, danh sách bài giảng, lưu tiến độ và tự chuyển bài; chế độ *Thư mục* hiển thị Breadcrumb, Lưới / Danh sách, xem trước popup và tải ZIP.
+- **Lưu vào Drive đa tài khoản:** Sao chép toàn bộ khóa học hoặc thư mục chia sẻ về bất kỳ tài khoản Drive nào đã kết nối.
+- Tự động bypass hạn chế tải xuống / sao chép từ Google Drive và hỗ trợ bật/tắt quyền tải xuống (`allowDownload`) trên link chia sẻ công khai `/library/s/:token`.
 
-### Quản trị và bảo mật
+### Đăng nhập, Quản trị & Bảo mật
 
-- Đăng nhập bằng email / mật khẩu hoặc Google; liên kết thêm đăng nhập Google cho tài khoản email.
-- Quản lý phiên đăng nhập trên từng thiết bị, đăng xuất từ xa.
-- Captcha cho đăng ký và đăng nhập: **Google reCAPTCHA v2** hoặc **Cloudflare Turnstile**, cấu hình trong giao diện.
-- Tự nhận diện **Cloudflare** và **reverse proxy** (nginx, Docker) để lấy đúng IP người dùng.
-- Giới hạn tần suất request, chống truy cập chéo dữ liệu (IDOR), nhật ký hoạt động.
-- Quản lý người dùng, bật / tắt đăng ký, sao lưu và khôi phục cơ sở dữ liệu.
-- Khoá API theo phạm vi quyền cho tích hợp bên ngoài.
+<table>
+  <tr>
+    <td width="38%" valign="top">
+      <img src="docs/screenshots/login.png" alt="HCDrive — Đăng nhập" width="100%" />
+    </td>
+    <td width="62%" valign="top">
+      <img src="docs/screenshots/settings.png" alt="HCDrive — Cài đặt bảo mật" width="100%" />
+    </td>
+  </tr>
+</table>
+
+- Đăng nhập Email/mật khẩu hoặc Google OAuth; quản lý phiên đăng nhập theo thiết bị và đăng xuất từ xa.
+- Tích hợp **Cloudflare Turnstile** / **Google reCAPTCHA v2** ngay trong giao diện; tự nhận diện **Cloudflare** và **reverse proxy** để xác định đúng IP người dùng.
+- Quản lý người dùng, khoá API theo phạm vi quyền (`scopes`), nhật ký hoạt động, sao lưu và khôi phục cơ sở dữ liệu.
 
 ## Bắt đầu nhanh
 
@@ -281,15 +286,9 @@ HCDrive backend ── Express 5 · TypeScript
 
 Tài liệu API tương tác đầy đủ có sẵn ngay trên giao diện ứng dụng tại **`/api-docs`** (hỗ trợ sao chép cURL, xem cấu trúc schema và mẫu request/response). Các route cần đăng nhập nhận header `Authorization: Bearer <accessToken>`.
 
-| Nhóm | Route chính |
-|---|---|
-| Xác thực | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `GET /auth/me` |
-| Tài khoản lưu trữ | `GET /connected-accounts`, `POST /connected-accounts/s3`, `GET /storage/summary`, `PATCH /storage/routing-policy` |
-| Thư mục | `GET /folders`, `POST /folders`, `PATCH /folders/:id`, `GET /folders/:id/download`, `POST /folders/copy-to-drive` |
-| Tệp | `GET /files`, `GET /files/:id/download`, `PATCH /files/:id`, `POST /files/batch-download`, `POST /files/copy-to-drive` |
-| Tải lên | `POST /uploads`, `POST /uploads/resumable/init` |
-| Quản lý Share | `GET /library`, `POST /library`, `GET /library/:id/items`, `GET /library/shared/:token`, `POST /library/shared/:token/save`, `POST /library/:id/save-to-drive` |
-| Tích hợp ngoài | `POST /api/v1/uploads` (khoá API có scope `files:upload`) |
+<p align="center">
+  <img src="docs/screenshots/api-docs.png" alt="HCDrive — Tài liệu API tương tác" width="100%" />
+</p>
 
 Ví dụ tải tệp lên bằng khoá API (tạo khoá trong **Cài đặt → Khoá API**):
 

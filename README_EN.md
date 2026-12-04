@@ -31,72 +31,79 @@
   <a href="#troubleshooting">Troubleshooting</a>
 </p>
 
+<p align="center">
+  <img src="docs/screenshots/all-files.png" alt="HCDrive — My Drive" width="100%" />
+</p>
+
 ---
 
 ## Overview
 
 Each free Google account provides 15 GB of storage. Managing multiple accounts often fragments your data: one account is full while others are empty, requiring constant switching to locate files.
 
-**HCDrive** solves this by acting as a self-hosted cloud storage gateway:
+**HCDrive** unifies unlimited **Google Drive** accounts and **S3-compatible** buckets (Cloudflare R2, AWS S3, MinIO, Wasabi, Backblaze B2…) into a single Material You interface:
 
-- **Unified drive for all accounts.** Google Drive accounts and S3 buckets appear together in "My Drive". Folders sharing the same path across multiple accounts are automatically unified into a single virtual folder.
-- **Zero local disk storage.** Uploads and downloads stream directly between the browser and Google Drive / S3. The server only maintains metadata (names, paths, file sizes) in its database.
-- **Smart upload routing.** New files are automatically routed to the account with the most available space, distributed round-robin, or assigned according to your custom priority list.
-- **Modern Material You interface.** Styled after the 2024 Google Drive redesign with light/dark theme adaptation, English & Vietnamese support, and PWA capability.
+- **Unified drive for all accounts:** Folders sharing the same path across multiple accounts are unified automatically, with light/dark themes, English/Vietnamese UI, and PWA support.
+- **Zero local disk storage:** Uploads and downloads stream directly between the browser and cloud providers; the server only keeps metadata in its database.
+- **Smart upload routing:** New files are routed automatically by most available space, round-robin, or custom priority order.
 
 ---
 
 ## Features
 
-### Storage Management
+### Home & Unified File Explorer
 
-| Feature | Details |
-|---|---|
-| **Multiple Storage Providers** | Connect unlimited Google Drive accounts and S3-compatible endpoints (Cloudflare R2, AWS S3, MinIO, Wasabi, Backblaze B2, etc.). |
-| **Quota Tracker** | Live overview of total pooled storage and individual per-account usage breakdown. |
-| **Upload Routing Policies** | Three intelligent routing modes: Most Available, Round-Robin, or Priority List. Automatically bypasses full accounts or accounts with Google rate limits. |
-| **Google Drive Changes Sync** | Uses the Google Drive Changes API to incrementally poll updates, minimizing API requests and avoiding rate limit errors. |
-| **Account Portability** | Export and import account connection tokens as JSON for easy server migrations. |
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="HCDrive — Home Dashboard" width="100%" />
+</p>
 
-### Files and Folders
+- **Directory Tree Uploads:** Upload files or entire folder hierarchies (`webkitdirectory`) with resumable upload support.
+- **Cross-Account Copy:** Copy any file or folder directly between connected Google Drive accounts via context menu, streamed through memory with zero disk buffering.
+- **Streaming ZIP & Previews:** Compress folders or multi-file selections into ZIP downloads on the fly; preview images, video (Plyr), audio, PDF, code, text, and Office documents in browser.
+- **Multi-Select & Search:** Shift/Ctrl range selection, batch operations, Google Drive full-text search, and quick filter chips.
 
-- **Directory Tree Uploads**: Upload entire directory structures (`webkitdirectory`) with subfolder hierarchies preserved in virtual storage.
-- **Cross-Account Copy**: Copy any file or folder directly from one connected Google Drive account to another via right-click context menu, streaming through memory without local disk usage.
-- **On-The-Fly Streaming ZIP Downloads**: Download entire folders or multiple selected files as a ZIP archive, compressed on-the-fly during transit.
-- **Multi-File Selection**: Independent checkbox toggle, range selection (Shift + Click), and multi-item actions (Move, Star, Trash, Permanent Delete, Batch Download).
-- **In-Browser Previews**: Native streaming preview for images, video (Plyr player), audio, PDF, code, text, and Office documents.
-- **Full-Text Search & Filters**: Search file names and document contents (powered by Google Drive full-text indexing), with quick filter chips for Type, Account, Date Modified, and Size.
-- **Trash, Starred, and Recent**: Full lifecycle management with soft-delete and quick recovery.
+### Storage & Upload Routing
 
-### Google Drive Integration
+<p align="center">
+  <img src="docs/screenshots/storage.png" alt="HCDrive — Storage Quota & Upload Routing" width="100%" />
+</p>
 
-Create native Google Docs, Sheets, Slides, and Forms directly from the toolbar; export to standard office formats; duplicate files; create Drive shortcuts; manage comments and file versions; toggle download restrictions; and automatically convert uploaded Office files to Google Docs.
+- **Unified Quota Tracker:** Real-time total pooled capacity and per-account breakdown across Google Drive and S3 buckets.
+- **Intelligent Routing Policies:** Choose Most Available, Round-Robin, or Priority List; full or rate-limited accounts are automatically skipped.
+- **Incremental Sync & Portability:** Google Drive Changes API polling and JSON export/import of connected storage tokens.
 
-### Sharing & Collaboration
+### Google Drive Integration & Sharing
 
-- **Public Share Links**: Generate shareable links (optional password protection and expiration dates) with embedded preview viewer.
-- **Google Drive Direct Sharing**: Share files with external Google email addresses using native Google Drive permissions.
-- **Internal Member Invites**: Collaborate with other registered HCDrive users with Viewer or Editor permissions.
+- **1-Click Multi-Account Edit Grant:** Automatically detects whether the current user signed in with Google (or has a linked Google identity) and grants native Drive editor access on files across any connected account with a single click.
+- **Drive Operations:** Duplicate files, create Drive shortcuts, manage comments and file versions, lock files, transfer ownership, toggle download restrictions, and empty Drive trash.
+- **Public & Direct Sharing:** Expirable public share links with embeddable previews, native Google email sharing, and internal HCDrive Viewer/Editor invites.
 
 ### Share Management (Courses & Shared Folders)
 
-The **Share Management** section organizes Google Drive folders and links shared with your accounts (purchased courses, shared project folders, document archives) or created internally:
+<p align="center">
+  <img src="docs/screenshots/library.png" alt="HCDrive — Share Management" width="100%" />
+</p>
 
-- **Dual-Mode Display ("This is a course" toggle)**:
-  - *Course Mode (`isCourse: true`)*: Tailored for learning with continuous Plyr video/audio player, auto resume playback position, lesson playlist, completion checkmarks, progress tracking, and next lesson navigation.
-  - *Standard Drive Folder Mode (`isCourse: false`)*: Clean Google Drive folder explorer with multi-level breadcrumbs, List/Grid view toggle, direct file preview modal (`FolderFilePreviewModal`), single-file download, and folder ZIP compression.
-- **Multi-Account "Save to Drive"**: Save the entire course or shared folder into any connected Google Drive account in your HCDrive system (not limited to the linked email), streamed directly without server disk buffering.
-- **Link Details Inspector**: Inspect sharer email, linked Google Drive access account, and download permission status.
-- **Automatic Download Restriction Bypass**: When a shared file or course is restricted by Google Drive (`canDownload: false` / `canCopy: false`), HCDrive automatically streams the file via internal proxy tokens so recipients can still view and download smoothly.
-- **Custom Download Controls**: Sharers can toggle download permission (`allowDownload: true / false`) on shared links (`/library/s/:token`).
+- **Dual-Mode Display:** Toggle *Course Mode* (continuous Plyr video/audio player, resume playback, playlist, progress checkmarks) or *Standard Folder Explorer* (multi-level breadcrumbs, List/Grid views, popup previews, folder ZIP download).
+- **Multi-Account Save to Drive:** Save entire shared courses or folders to any connected Google Drive account via direct streaming copy.
+- **Download Controls & Bypass:** Automatically bypasses upstream Google Drive download/copy blocks via signed proxy streams while respecting sharer `allowDownload` toggles on `/library/s/:token`.
 
-### Administration & Security
+### Login, Admin & Security
 
-- **Authentication**: Sign in via Email/Password or Google OAuth; link Google accounts to existing email profiles.
-- **Device Sessions**: View active sessions with device names, IP addresses, and remote sign-out capability.
-- **Bot Protection (Captcha)**: Support for **Google reCAPTCHA v2** or **Cloudflare Turnstile** with mandatory live test token verification before saving.
-- **Reverse Proxy Detection**: Automatic detection of Cloudflare and private network reverse proxies (Nginx, Docker) for accurate client IP logging.
-- **Hardened Security**: Scoped developer API keys, Argon2 password hashing, AES-256 encrypted OAuth tokens, IDOR prevention, rate limiting, and audit logs.
+<table>
+  <tr>
+    <td width="38%" valign="top">
+      <img src="docs/screenshots/login.png" alt="HCDrive — Login" width="100%" />
+    </td>
+    <td width="62%" valign="top">
+      <img src="docs/screenshots/settings.png" alt="HCDrive — Security Settings" width="100%" />
+    </td>
+  </tr>
+</table>
+
+- **Auth & Sessions:** Email/password and Google OAuth sign-in, linked Google identities, device session inspector with remote sign-out.
+- **Bot & Proxy Hardening:** Built-in **Cloudflare Turnstile** / **Google reCAPTCHA v2** configuration and automatic **Cloudflare / reverse proxy** detection for accurate client IP tracking.
+- **Platform Controls:** Scoped developer API keys, Argon2 password hashing, AES-256 encrypted tokens, IDOR protection, rate limiting, audit logs, and database backup/restore.
 
 ---
 
@@ -261,19 +268,11 @@ HCDrive Backend ── Express 5 · TypeScript
 
 ## API
 
-Full interactive API documentation is available inside the application at **`/api-docs`**, featuring cURL examples, schema models, and request/response samples.
+Full interactive API documentation is available inside the application at **`/api-docs`**, featuring cURL examples, schema models, and request/response samples. Authenticated routes expect the `Authorization: Bearer <accessToken>` header.
 
-Authenticated routes expect the `Authorization: Bearer <accessToken>` header.
-
-| Category | Primary Endpoints |
-|---|---|
-| **Auth** | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `GET /auth/me` |
-| **Connected Storage** | `GET /connected-accounts`, `POST /connected-accounts/s3`, `GET /storage/summary`, `PATCH /storage/routing-policy` |
-| **Folders** | `GET /folders`, `POST /folders`, `PATCH /folders/:id`, `GET /folders/:id/download`, `POST /folders/copy-to-drive` |
-| **Files** | `GET /files`, `GET /files/:id/download`, `PATCH /files/:id`, `POST /files/batch-download`, `POST /files/copy-to-drive` |
-| **Uploads** | `POST /uploads`, `POST /uploads/resumable/init` |
-| **Share Management** | `GET /library`, `POST /library`, `GET /library/:id/items`, `GET /library/shared/:token`, `POST /library/shared/:token/save`, `POST /library/:id/save-to-drive` |
-| **External Integration** | `POST /api/v1/uploads` (Guarded by API Key with `files:upload` scope) |
+<p align="center">
+  <img src="docs/screenshots/api-docs.png" alt="HCDrive — Interactive API Docs" width="100%" />
+</p>
 
 ### Uploading via Developer API Key
 
