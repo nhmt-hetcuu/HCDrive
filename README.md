@@ -24,7 +24,6 @@
 <p align="center">
   <a href="#bắt-đầu-nhanh">Bắt đầu nhanh</a> ·
   <a href="#tính-năng">Tính năng</a> ·
-  <a href="DOCS-GIAO-DIEN-DEMO.md">Demo Giao diện</a> ·
   <a href="#cấu-hình">Cấu hình</a> ·
   <a href="#kiến-trúc">Kiến trúc</a> ·
   <a href="#api">API</a> ·

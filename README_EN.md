@@ -24,7 +24,6 @@
 <p align="center">
   <a href="#quick-start">Quick Start</a> ·
   <a href="#features">Features</a> ·
-  <a href="DOCS-GIAO-DIEN-DEMO.md">UI Demo</a> ·
   <a href="#configuration">Configuration</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#api">API</a> ·
