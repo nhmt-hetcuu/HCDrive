@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <b>Tiếng Việt</b> · <a href="README_EN.md">English</a>
+  <b>Tiếng Việt</b> · <a href="docs/README_EN.md">English</a>
 </p>
 
 <p align="center">

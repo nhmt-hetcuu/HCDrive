@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="frontend/public/pwa-512x512.svg" alt="HCDrive" width="88" height="88" />
+  <img src="../frontend/public/pwa-512x512.svg" alt="HCDrive" width="88" height="88" />
 </p>
 
 <h1 align="center">HCDrive</h1>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-2563eb" /></a>
+  <a href="../LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-2563eb" /></a>
   <img alt="Node.js 20+" src="https://img.shields.io/badge/node-20%2B-339933?logo=node.js&logoColor=white" />
   <img alt="React 19" src="https://img.shields.io/badge/react-19-61DAFB?logo=react&logoColor=black" />
   <img alt="Express 5" src="https://img.shields.io/badge/express-5-000000?logo=express&logoColor=white" />
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">Tiếng Việt</a> · <b>English</b>
+  <a href="../README.md">Tiếng Việt</a> · <b>English</b>
 </p>
 
 <p align="center">
@@ -31,7 +31,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/all-files.png" alt="HCDrive — My Drive" width="100%" />
+  <img src="screenshots/all-files.png" alt="HCDrive — My Drive" width="100%" />
 </p>
 
 ---
@@ -53,7 +53,7 @@ Each free Google account provides 15 GB of storage. Managing multiple accounts o
 ### Home & Unified File Explorer
 
 <p align="center">
-  <img src="docs/screenshots/home.png" alt="HCDrive — Home Dashboard" width="100%" />
+  <img src="screenshots/home.png" alt="HCDrive — Home Dashboard" width="100%" />
 </p>
 
 - **Directory Tree Uploads:** Upload files or entire folder hierarchies (`webkitdirectory`) with resumable upload support.
@@ -64,7 +64,7 @@ Each free Google account provides 15 GB of storage. Managing multiple accounts o
 ### Storage & Upload Routing
 
 <p align="center">
-  <img src="docs/screenshots/storage.png" alt="HCDrive — Storage Quota & Upload Routing" width="100%" />
+  <img src="screenshots/storage.png" alt="HCDrive — Storage Quota & Upload Routing" width="100%" />
 </p>
 
 - **Unified Quota Tracker:** Real-time total pooled capacity and per-account breakdown across Google Drive and S3 buckets.
@@ -80,7 +80,7 @@ Each free Google account provides 15 GB of storage. Managing multiple accounts o
 ### Share Management (Courses & Shared Folders)
 
 <p align="center">
-  <img src="docs/screenshots/library.png" alt="HCDrive — Share Management" width="100%" />
+  <img src="screenshots/library.png" alt="HCDrive — Share Management" width="100%" />
 </p>
 
 - **Dual-Mode Display:** Toggle *Course Mode* (continuous Plyr video/audio player, resume playback, playlist, progress checkmarks) or *Standard Folder Explorer* (multi-level breadcrumbs, List/Grid views, popup previews, folder ZIP download).
@@ -92,10 +92,10 @@ Each free Google account provides 15 GB of storage. Managing multiple accounts o
 <table>
   <tr>
     <td width="38%" valign="top">
-      <img src="docs/screenshots/login.png" alt="HCDrive — Login" width="100%" />
+      <img src="screenshots/login.png" alt="HCDrive — Login" width="100%" />
     </td>
     <td width="62%" valign="top">
-      <img src="docs/screenshots/settings.png" alt="HCDrive — Security Settings" width="100%" />
+      <img src="screenshots/settings.png" alt="HCDrive — Security Settings" width="100%" />
     </td>
   </tr>
 </table>
@@ -270,7 +270,7 @@ HCDrive Backend ── Express 5 · TypeScript
 Full interactive API documentation is available inside the application at **`/api-docs`**, featuring cURL examples, schema models, and request/response samples. Authenticated routes expect the `Authorization: Bearer <accessToken>` header.
 
 <p align="center">
-  <img src="docs/screenshots/api-docs.png" alt="HCDrive — Interactive API Docs" width="100%" />
+  <img src="screenshots/api-docs.png" alt="HCDrive — Interactive API Docs" width="100%" />
 </p>
 
 ### Uploading via Developer API Key
@@ -345,4 +345,4 @@ If you find HCDrive useful for managing your cloud storage, consider supporting 
 
 ## License
 
-Distributed under the [Apache License 2.0](LICENSE).
+Distributed under the [Apache License 2.0](../LICENSE).
